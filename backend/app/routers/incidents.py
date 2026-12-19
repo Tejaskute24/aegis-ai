@@ -1,0 +1,67 @@
+"""Incident listing, detail view, and commander force-plan generation."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from app.agents.triage import sort_incidents_for_triage
+from app.deps import get_current_user, require_commander
+from app.schemas.models import AuthenticatedUser
+from app.security.limits import enforce_rate_limit
+
+router = APIRouter(prefix="/incidents", tags=["incidents"])
+
+
+@router.get("")
+async def list_incidents(
+    request: Request,
+    _user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    enforce_rate_limit(request, max_per_minute=100)
+    incidents = request.app.state.repo.list_incidents()
+    sorted_incidents = sort_incidents_for_triage(incidents)
+    return {"ok": True, "data": sorted_incidents}
+
+
+@router.get("/{incident_id}")
+async def get_incident(
+    request: Request,
+    incident_id: str,
+    _user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    enforce_rate_limit(request, max_per_minute=100)
+    repo = request.app.state.repo
+    incident = repo.get_incident(incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    events = repo.list_events_for_incident(incident_id)
+    plan = repo.get_latest_plan_for_incident(incident_id)
+    citations = repo.get_plan_citations(str(plan["id"])) if plan else []
+    return {
+        "ok": True,
+        "data": {
+            "incident": incident,
+            "events": events,
+            "plan": plan,
+            "citations": citations,
+        },
+    }
+
+
+@router.post("/{incident_id}/plan")
+async def generate_incident_plan(
+    request: Request,
+    incident_id: str,
+    user: AuthenticatedUser = Depends(require_commander),
+) -> dict[str, Any]:
+    enforce_rate_limit(request, max_per_minute=5)
+    repo = request.app.state.repo
+    incident = repo.get_incident(incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    plan = await request.app.state.planner.draft_plan(incident, created_by=user.id)
+    citations = repo.get_plan_citations(str(plan["id"]))
+    await request.app.state.realtime.broadcast("plan.updated", plan)
+    return {"ok": True, "data": {"plan": plan, "citations": citations}}

@@ -1,0 +1,4 @@
+# Security-critical and infrastructure paths require explicit review
+/supabase/migrations/ @aegis-maintainers
+/backend/app/security/ @aegis-maintainers
+/.github/ @aegis-maintainers

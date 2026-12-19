@@ -1,0 +1,17 @@
+title = "Aegis-AI Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow CI dummy env file and test fixtures"
+paths = [
+  '''backend/\.env\.ci$''',
+  '''backend/\.env\.example$''',
+  '''backend/tests/.*''',
+]
+regexes = [
+  '''test-not-a-real-key''',
+  '''test-secret-test-secret-test-secret-00''',
+  '''dummy-[a-z0-9-]+''',
+]

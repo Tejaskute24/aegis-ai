@@ -1,0 +1,86 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install ruff mypy pytest pytest-asyncio pytest-cov hypothesis
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy app
+      - run: pytest -q --cov=app --cov-report=xml --cov-fail-under=80
+        env:
+          APP_ENV: test
+          FRONTEND_ORIGIN: http://localhost:5173
+          SUPABASE_URL: http://localhost:54321
+          SUPABASE_SERVICE_ROLE_KEY: test-not-a-real-key
+          JWT_MODE: hs256
+          SUPABASE_JWT_SECRET: test-secret-test-secret-test-secret-00
+          LLM_API_KEY: test
+          LLM_MODEL: test-model
+          GROQ_API_KEY: test
+          EMBEDDING_MODEL: test-embed
+          EMBEDDING_DIM: "768"
+          MAX_AUDIO_MB: "15"
+          MAX_VIDEO_MB: "100"
+          RAG_MIN_SIMILARITY: "0.55"
+          DEMO_MODE: "true"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: backend/coverage.xml
+
+  db-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: "2.15.8"
+      - run: supabase start
+      - run: supabase db reset
+      - run: supabase test db
+      - if: always()
+        run: supabase stop
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          push: false
+          load: true
+          tags: aegis-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container smoke test
+        run: |
+          docker run -d --name api -p 8000:8000 --env-file backend/.env.ci aegis-backend:ci
+          for i in $(seq 1 20); do
+            curl -fs http://localhost:8000/health && exit 0
+            sleep 2
+          done
+          docker logs api
+          exit 1
