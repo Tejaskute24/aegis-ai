@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: "2.15.8"
+          version: latest
       - run: supabase start
       - run: supabase db reset
       - run: supabase test db

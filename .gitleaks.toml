@@ -13,5 +13,6 @@ paths = [
 regexes = [
   '''test-not-a-real-key''',
   '''test-secret-test-secret-test-secret-00''',
+  '''wrong-secret-01234567890123456789''',
   '''dummy-[a-z0-9-]+''',
 ]

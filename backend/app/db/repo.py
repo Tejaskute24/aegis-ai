@@ -39,7 +39,7 @@ class Repository:
     def __init__(self, settings: Settings, use_memory: bool = False) -> None:
         self.settings = settings
         self.use_memory = use_memory
-        self._client: Any | None = None
+        self._client: Any = None
         self._lock = threading.Lock()
 
         # In-memory tables (used in unit tests / offline DEMO_MODE)
@@ -338,8 +338,9 @@ class Repository:
             raise ValueError(
                 f"Embedding dim {len(embedding)} != configured {self.settings.embedding_dim}"
             )
-        row = {
-            "id": str(uuid.uuid4()),
+        chunk_id = str(uuid.uuid4())
+        row: dict[str, Any] = {
+            "id": chunk_id,
             "doc_name": doc_name,
             "page": page,
             "text": text,
@@ -348,7 +349,7 @@ class Repository:
         }
         if self.use_memory:
             with self._lock:
-                self.doc_chunks[row["id"]] = dict(row)
+                self.doc_chunks[chunk_id] = dict(row)
             return dict(row)
         resp = self._client.table("doc_chunks").insert(row).execute()
         return dict(resp.data[0])
@@ -526,8 +527,9 @@ class Repository:
 
     def create_job(self, kind: str, created_by: str) -> dict[str, Any]:
         now = _now_iso()
-        row = {
-            "id": str(uuid.uuid4()),
+        job_id = str(uuid.uuid4())
+        row: dict[str, Any] = {
+            "id": job_id,
             "kind": kind,
             "status": "queued",
             "result": None,
@@ -538,7 +540,7 @@ class Repository:
         }
         if self.use_memory:
             with self._lock:
-                self.jobs[row["id"]] = dict(row)
+                self.jobs[job_id] = dict(row)
             return dict(row)
         resp = self._client.table("jobs").insert(row).execute()
         return dict(resp.data[0])

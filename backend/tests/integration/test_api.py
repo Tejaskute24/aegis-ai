@@ -195,3 +195,57 @@ def test_resource_update_audited_and_rate_limit(
         for _ in range(21)
     ]
     assert 429 in statuses
+
+
+def test_plan_edit_reject_and_force_generate(
+    client: TestClient,
+    commander_headers: dict[str, str],
+) -> None:
+    wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64
+    audio_resp = client.post(
+        "/ingest/audio",
+        headers=commander_headers,
+        files={"file": ("call2.wav", wav_bytes, "audio/wav")},
+    )
+    inc_id = audio_resp.json()["data"]["incident"]["id"]
+    gen = client.post(f"/incidents/{inc_id}/plan", headers=commander_headers)
+    assert gen.status_code == 200
+    plan_id = gen.json()["data"]["plan"]["id"]
+
+    # Edit plan -> status 'edited', approved False
+    edited = client.patch(
+        f"/plans/{plan_id}",
+        headers=commander_headers,
+        json={"action": "edit", "note": "Updated boat count"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["data"]["status"] == "edited"
+    assert edited.json()["data"]["approved"] is False
+
+    # Reject plan -> cannot subsequently approve
+    rejected = client.patch(
+        f"/plans/{plan_id}",
+        headers=commander_headers,
+        json={"action": "reject", "note": "False alarm"},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["data"]["status"] == "rejected"
+    assert (
+        client.patch(
+            f"/plans/{plan_id}",
+            headers=commander_headers,
+            json={"action": "approve"},
+        ).status_code
+        == 400
+    )
+    # Missing incident -> 404
+    assert client.get("/incidents/does-not-exist", headers=commander_headers).status_code == 404
+    # Missing plan -> 404
+    assert (
+        client.patch(
+            "/plans/does-not-exist",
+            headers=commander_headers,
+            json={"action": "approve"},
+        ).status_code
+        == 404
+    )

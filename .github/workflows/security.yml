@@ -19,6 +19,7 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          GITLEAKS_CONFIG: ".gitleaks.toml"
 
   deps:
     runs-on: ubuntu-latest
@@ -50,7 +51,7 @@ jobs:
           push: false
           load: true
           tags: aegis-backend:scan
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: aegis-backend:scan
           severity: CRITICAL,HIGH
