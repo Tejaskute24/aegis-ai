@@ -1,6 +1,6 @@
 -- pgTAP tests for RLS, triggers, constraints, and vector dimension
 begin;
-select plan(18);
+select plan(19);
 
 -- 1. All public tables have RLS enabled
 select ok(
@@ -40,7 +40,7 @@ select is(
 );
 reset role;
 
--- Seed test users, profiles, an incident, and plans as superuser before role switch
+-- Seed test users, profiles, an incident, and distinct plans per scenario as superuser
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'viewer@test.local'),
   ('22222222-2222-2222-2222-222222222222', 'commander@test.local')
@@ -61,14 +61,32 @@ insert into public.plans (id, incident_id, status, approved) values
   ('66666666-6666-6666-6666-666666666666', '33333333-3333-3333-3333-333333333333', 'rejected', false)
 on conflict (id) do nothing;
 
--- 6-7. Authenticated viewer cannot read audit_log or update plans (BEFORE trigger raises)
+-- 6. RLS checks as authenticated viewer (no UPDATE policies -> 0 rows updated, no error)
 set local role authenticated;
 set local "request.jwt.claim.sub" = '11111111-1111-1111-1111-111111111111';
+set local "request.jwt.claims" =
+  '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
 select is(
   (select count(*)::integer from public.audit_log),
   0,
   'viewer cannot read audit_log'
+);
+
+update public.resources set quantity = 999;
+update public.profiles set role = 'commander' where id = '11111111-1111-1111-1111-111111111111';
+update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
+
+-- 7-8. Trigger check as owner role (RLS bypassed) with viewer JWT claim
+reset role;
+set local "request.jwt.claim.sub" = '11111111-1111-1111-1111-111111111111';
+set local "request.jwt.claims" =
+  '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+
+select is(
+  auth.uid(),
+  '11111111-1111-1111-1111-111111111111'::uuid,
+  'auth.uid() resolves to viewer'
 );
 
 select throws_ok(
@@ -79,14 +97,10 @@ select throws_ok(
   'guard trigger blocks viewer from updating plans'
 );
 
--- No UPDATE RLS policy on resources or profiles, so these affect 0 rows without raising
-update public.resources set quantity = 999;
-update public.profiles set role = 'commander' where id = '11111111-1111-1111-1111-111111111111';
-
-reset role;
 reset "request.jwt.claim.sub";
+reset "request.jwt.claims";
 
--- 8-10. Verify viewer mutations had no effect
+-- 9-11. Verify viewer mutations had no effect
 select is(
   (select count(*)::integer from public.resources where quantity = 999),
   0,
@@ -105,11 +119,11 @@ select is(
   'viewer cannot approve plans'
 );
 
--- 11-12. RPC functions exist
+-- 12-13. RPC functions exist
 select has_function('public', 'match_doc_chunks', 'match_doc_chunks RPC exists');
 select has_function('public', 'create_plan_with_citations', 'create_plan_with_citations RPC exists');
 
--- 13. Test create_plan_with_citations atomic RPC
+-- 14. Test create_plan_with_citations atomic RPC
 select is(
   (
     select status from public.create_plan_with_citations(
@@ -125,8 +139,10 @@ select is(
   'create_plan_with_citations inserts pending plan'
 );
 
--- 14-16. Commander approves pending plan (default role bypasses RLS; auth.uid() resolves to commander)
+-- 15-17. Commander approves pending plan (owner role bypasses RLS; auth.uid() resolves to commander)
 set local "request.jwt.claim.sub" = '22222222-2222-2222-2222-222222222222';
+set local "request.jwt.claims" =
+  '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}';
 update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
 
 select is(
@@ -147,7 +163,7 @@ select is(
   'commander approve sets approved_by to commander uuid'
 );
 
--- 17. Commander cannot approve a no_protocol_found plan
+-- 18. Commander cannot approve a no_protocol_found plan
 select throws_ok(
   $$update public.plans set status = 'approved'
     where id = '55555555-5555-5555-5555-555555555555'$$,
@@ -156,7 +172,7 @@ select throws_ok(
   'guard_plan_update blocks approving no_protocol_found plan'
 );
 
--- 18. Commander cannot approve a rejected plan
+-- 19. Commander cannot approve a rejected plan
 select throws_ok(
   $$update public.plans set status = 'approved'
     where id = '66666666-6666-6666-6666-666666666666'$$,
@@ -166,6 +182,7 @@ select throws_ok(
 );
 
 reset "request.jwt.claim.sub";
+reset "request.jwt.claims";
 
 select * from finish();
 rollback;
