@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -56,6 +57,8 @@ class Repository:
         self.audit_log: list[dict[str, Any]] = []
         self.jobs: dict[str, dict[str, Any]] = {}
         self.storage: dict[str, bytes] = {}
+        self._role_cache: dict[str, tuple[str, float]] = {}
+        self._role_cache_ttl_s = 30.0
 
         if not use_memory:
             self._init_supabase_client()
@@ -148,25 +151,34 @@ class Repository:
                     "status": "failed",
                     "error": "Worker restarted while job was running.",
                     "updated_at": now,
-                }
+                },
+                count="exact",
             )
             .eq("status", "running")
             .execute()
         )
-        return len(resp.data or [])
+        return int(resp.count) if getattr(resp, "count", None) is not None else len(resp.data or [])
 
     # --- Profiles ---
 
     def get_role(self, user_id: str) -> str:
+        now = time.monotonic()
+        cached = self._role_cache.get(user_id)
+        if cached is not None and (now - cached[1]) < self._role_cache_ttl_s:
+            return cached[0]
         if self.use_memory:
             profile = self.profiles.get(user_id)
-            return str(profile.get("role", "viewer")) if profile else "viewer"
-        resp = self._client.table("profiles").select("role").eq("id", user_id).limit(1).execute()
-        if resp.data:
-            return str(resp.data[0].get("role", "viewer"))
-        return "viewer"
+            role = str(profile.get("role", "viewer")) if profile else "viewer"
+        else:
+            resp = (
+                self._client.table("profiles").select("role").eq("id", user_id).limit(1).execute()
+            )
+            role = str(resp.data[0].get("role", "viewer")) if resp.data else "viewer"
+        self._role_cache[user_id] = (role, now)
+        return role
 
     def set_profile_role(self, user_id: str, role: str, email: str | None = None) -> None:
+        self._role_cache.pop(user_id, None)
         if self.use_memory:
             self.profiles[user_id] = {"id": user_id, "role": role, "email": email}
             return
@@ -428,12 +440,22 @@ class Repository:
                         }
                     )
             return dict(row)
-        resp = self._client.table("plans").insert(row).execute()
-        saved = dict(resp.data[0])
-        if citations:
-            cit_rows = [{"plan_id": plan_id, **c} for c in citations]
-            self._client.table("plan_citations").insert(cit_rows).execute()
-        return saved
+        resp = self._client.rpc(
+            "create_plan_with_citations",
+            {"p_plan": row, "p_citations": citations},
+        ).execute()
+        if isinstance(resp.data, dict):
+            return dict(resp.data)
+        if isinstance(resp.data, list) and resp.data:
+            return dict(resp.data[0])
+        return dict(row)
+
+    def list_approved_plans(self) -> list[dict[str, Any]]:
+        """Return all approved plans so new drafts can subtract reserved inventory (Fix 13)."""
+        if self.use_memory:
+            return [dict(p) for p in self.plans.values() if p.get("status") == "approved"]
+        resp = self._client.table("plans").select("*").eq("status", "approved").execute()
+        return [dict(r) for r in (resp.data or [])]
 
     def get_plan(self, plan_id: str) -> dict[str, Any] | None:
         if self.use_memory:

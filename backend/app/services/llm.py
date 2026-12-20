@@ -6,6 +6,7 @@ validation error appended, safe fallback, and hash-only logging to model_logs.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -46,18 +47,28 @@ class LLMService:
             "Authorization": f"Bearer {self.settings.llm_api_key}",
             "Content-Type": "application/json",
         }
+        user_content: str | list[dict[str, Any]] = user
+        if images:
+            parts: list[dict[str, Any]] = [{"type": "text", "text": user}]
+            for frame_bytes in images:
+                b64 = base64.b64encode(frame_bytes).decode("ascii")
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                    }
+                )
+            user_content = parts
+
         payload: dict[str, Any] = {
             "model": self.settings.llm_model,
             "max_tokens": self.settings.llm_max_output_tokens,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": user},
+                {"role": "user", "content": user_content},
             ],
         }
-        if images:
-            # Attach count metadata safely; provider-specific image encoding can be plugged here
-            payload["messages"][1]["content"] = f"{user}\n[Attached frames: {len(images)}]"
 
         async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
             resp = await client.post(self.settings.llm_api_url, headers=headers, json=payload)

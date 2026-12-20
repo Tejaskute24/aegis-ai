@@ -27,6 +27,7 @@ from app.security.headers import (
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.security.limits import enforce_rate_limit
 from app.services.geocode import GeocodeService
 from app.services.llm import LLMService
 from app.services.rag import RagService
@@ -101,18 +102,19 @@ def create_app(
     app.state.planner = planner
     app.state.orchestrator = orchestrator
 
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=int(cfg.max_request_body_mb * 1024 * 1024),
+    )
+    # Added LAST so CORSMiddleware is outermost and 413 responses carry CORS headers (Fix 8)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[cfg.frontend_origin],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Simulator-Key"],
-    )
-    app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(RequestIdMiddleware)
-    app.add_middleware(
-        BodySizeLimitMiddleware,
-        max_bytes=int(cfg.max_request_body_mb * 1024 * 1024),
     )
 
     @app.exception_handler(HTTPException)
@@ -143,14 +145,16 @@ def create_app(
         return _error_response(500, "INTERNAL_ERROR", "An internal error occurred.")
 
     @app.get("/health", tags=["health"])
-    async def health() -> dict[str, Any]:
+    async def health(request: Request) -> dict[str, Any]:
+        enforce_rate_limit(request, max_per_minute=100)
         return {"ok": True, "data": {"status": "alive"}}
 
-    @app.get("/ready", tags=["health"])
-    async def ready() -> dict[str, Any]:
+    @app.get("/ready", tags=["health"], response_model=None)
+    async def ready(request: Request) -> dict[str, Any] | JSONResponse:
+        enforce_rate_limit(request, max_per_minute=100)
         db_ok = repo.ping()
         if not db_ok:
-            return JSONResponse(  # type: ignore[return-value]
+            return JSONResponse(
                 status_code=503,
                 content={
                     "ok": False,

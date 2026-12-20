@@ -39,7 +39,7 @@ aegis-ai/
 │   │   ├── security/       # uploads, sanitize, limits, headers
 │   │   └── db/repo.py      # sole Supabase boundary
 │   ├── scripts/            # ingest_protocols.py, sensor_simulator.py, seed_demo.py, check_env.py
-│   ├── eval/               # wer.py, frames.py, citations.py, verification.py
+│   ├── eval/               # verification.py (wer/frames/citations planned)
 │   ├── demo_data/          # cached JSON for DEMO_MODE
 │   ├── tests/              # unit/, integration/, security/
 │   ├── Dockerfile
@@ -50,7 +50,7 @@ aegis-ai/
 │   └── README.md
 ├── supabase/
 │   ├── config.toml
-│   ├── migrations/         # 0001_init.sql, 0002_jobs_and_hardening.sql
+│   ├── migrations/         # 20261219000001_init.sql, 20261219000002_jobs_and_hardening.sql, 20261220000001_bugfixes_rpc_and_simulator.sql
 │   ├── seed.sql
 │   └── tests/              # pgTAP RLS & trigger tests
 ├── .pre-commit-config.yaml

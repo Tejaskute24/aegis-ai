@@ -56,7 +56,8 @@ class SensorPipeline:
 
         threshold = CRITICAL_THRESHOLDS[reading.sensor_type]
         is_critical = clamped_value >= threshold
-        is_spike = z_score is not None and abs(z_score) >= 3.0
+        # Signed rising-spike check: drops in water/gas/vibration must not fire alerts
+        is_spike = z_score is not None and z_score >= 3.0
         triggered = is_critical or is_spike
 
         now_mono = time.monotonic()

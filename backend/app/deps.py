@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hmac
-import logging
 from typing import Any
 
 import jwt
@@ -13,7 +12,8 @@ from app.config import Settings, get_settings
 from app.db.repo import Repository
 from app.schemas.models import AuthenticatedUser, UserRole
 
-logger = logging.getLogger(__name__)
+SIMULATOR_USER_ID = "00000000-0000-0000-0000-000000000001"
+"""Well-known UUID for the IoT sensor simulator service identity (FK-safe in Postgres)."""
 
 _jwks_client_cache: dict[str, Any] = {}
 
@@ -126,7 +126,7 @@ def require_commander_or_simulator(
         and x_simulator_key
         and hmac.compare_digest(x_simulator_key, settings.simulator_api_key)
     ):
-        sim_user = AuthenticatedUser(id="simulator-service", role="commander")
+        sim_user = AuthenticatedUser(id=SIMULATOR_USER_ID, role="commander")
         request.state.user = sim_user
         return sim_user
     user = get_current_user(request, authorization, settings, repo)

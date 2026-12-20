@@ -133,6 +133,16 @@ class PlannerAgent:
             rtype = str(r["type"])
             inventory_by_type[rtype] = inventory_by_type.get(rtype, 0) + int(r.get("quantity", 0))
 
+        # Fix 13: subtract quantities reserved by already-approved plans
+        for approved_plan in self.repo.list_approved_plans():
+            for step in (approved_plan.get("plan") or {}).get("steps", []):
+                for res in step.get("resources", []):
+                    rtype = str(res.get("type", ""))
+                    if rtype in inventory_by_type:
+                        inventory_by_type[rtype] = max(
+                            0, inventory_by_type[rtype] - int(res.get("quantity", 0))
+                        )
+
         chunk_xml = "\n".join(
             f'<protocol_chunk id="{c["id"]}" doc="{c["doc_name"]}" page="{c["page"]}">\n'
             f"{c['text'][:600]}\n</protocol_chunk>"

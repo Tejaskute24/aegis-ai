@@ -29,7 +29,10 @@ def compute_severity(
     )
     sensor_bonus = 1 if sensor_critical else 0
 
-    video_confirmed = any(e.get("source") == "video" for e in events)
+    video_confirmed = any(
+        e.get("source") == "video" and not bool((e.get("details") or {}).get("fallback_used"))
+        for e in events
+    )
     video_bonus = 1 if video_confirmed else 0
 
     audio_events = [e for e in events if e.get("source") == "audio"]
@@ -55,7 +58,7 @@ def compute_severity(
 
 
 def compute_triage_severity(severity: int, verification: str) -> int:
-    """Decision C1/C2: cap triage rank at 3 for unverified incidents."""
-    if verification == "unverified":
+    """Decision C1/C2: cap triage rank at 3 for any non-verified incident."""
+    if verification != "verified":
         return min(severity, 3)
     return severity

@@ -1,4 +1,4 @@
-"""WebSocket ConnectionManager with JWT expiry checks and sensor throttling."""
+"""WebSocket ConnectionManager with connection caps, JWT expiry, and sensor throttling."""
 
 from __future__ import annotations
 
@@ -21,18 +21,32 @@ class _ClientConn:
 
 
 class ConnectionManager:
-    """Manages live WebSocket clients and throttled broadcasts."""
+    """Manages live WebSocket clients with global/per-user caps and throttled broadcasts."""
 
-    def __init__(self, sensor_min_interval_s: float = 1.0) -> None:
+    def __init__(
+        self,
+        sensor_min_interval_s: float = 1.0,
+        max_total_connections: int = 100,
+        max_connections_per_user: int = 5,
+    ) -> None:
         self._connections: list[_ClientConn] = []
         self._lock = asyncio.Lock()
         self._sensor_last_sent: dict[str, float] = {}
         self.sensor_min_interval_s = sensor_min_interval_s
+        self.max_total_connections = max_total_connections
+        self.max_connections_per_user = max_connections_per_user
 
-    async def connect(self, websocket: WebSocket, user_id: str, exp: int | None) -> None:
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, user_id: str, exp: int | None) -> bool:
+        """Accept and register socket if under caps; return False if rejected."""
         async with self._lock:
+            if len(self._connections) >= self.max_total_connections:
+                return False
+            user_count = sum(1 for c in self._connections if c.user_id == user_id)
+            if user_count >= self.max_connections_per_user:
+                return False
+            await websocket.accept()
             self._connections.append(_ClientConn(websocket=websocket, user_id=user_id, exp=exp))
+            return True
 
     async def disconnect(self, websocket: WebSocket) -> None:
         async with self._lock:

@@ -19,10 +19,31 @@ from fastapi import (
 from app.deps import require_commander, require_commander_or_simulator
 from app.schemas.models import AuthenticatedUser, SensorReadingIn
 from app.security.limits import enforce_rate_limit
-from app.security.uploads import UploadValidationError
+from app.security.uploads import VIDEO_EXTENSIONS, UploadValidationError, validate_upload
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ingest", tags=["ingest"])
+
+_READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB
+
+
+async def _read_upload_limited(file: UploadFile, max_mb: float) -> bytes:
+    """Read an uploaded file in chunks and abort immediately with 413 if over cap."""
+    max_bytes = int(max_mb * 1024 * 1024)
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum size of {max_mb} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.post("/audio")
@@ -32,7 +53,7 @@ async def ingest_audio(
     user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=10)
-    content = await file.read()
+    content = await _read_upload_limited(file, request.app.state.settings.max_audio_mb)
     try:
         result = await request.app.state.audio_pipeline.process(
             original_filename=file.filename,
@@ -81,9 +102,12 @@ async def _run_video_job(
                 },
             },
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Video job %s failed", job_id)
-        repo.update_job(job_id, {"status": "failed", "error": str(exc)[:300]})
+        repo.update_job(
+            job_id,
+            {"status": "failed", "error": "Video processing failed. Please try again."},
+        )
 
 
 @router.post("/video")
@@ -96,10 +120,8 @@ async def ingest_video(
     user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=10)
-    content = await file.read()
+    content = await _read_upload_limited(file, request.app.state.settings.max_video_mb)
     # Validate early so bad uploads fail immediately with 400/413
-    from app.security.uploads import VIDEO_EXTENSIONS, validate_upload
-
     try:
         validate_upload(
             original_filename=file.filename,

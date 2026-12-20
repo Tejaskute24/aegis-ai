@@ -112,7 +112,7 @@ class VideoPipeline:
             with tempfile.TemporaryDirectory(prefix="aegis_vid_") as tmpdir:
                 tmp_path = Path(tmpdir) / validated.safe_filename
                 tmp_path.write_bytes(content)
-                frames = self._sample_frames(tmp_path)
+                frames = await asyncio.to_thread(self._sample_frames, tmp_path)
 
             storage_path = self.repo.upload_media(
                 bucket="video-uploads",
@@ -121,17 +121,30 @@ class VideoPipeline:
                 content_type=validated.content_type,
             )
 
-            fallback = FrameDetectionBatch(
-                detections=[
-                    FrameDetection(
-                        frame_index=0,
-                        timestamp_s=0.0,
-                        hazard_type="flood",
-                        confidence=0.82,
-                        note="Demo mode aerial flood detection.",
-                    )
-                ]
-            )
+            if self.settings.demo_mode:
+                fallback = FrameDetectionBatch(
+                    detections=[
+                        FrameDetection(
+                            frame_index=0,
+                            timestamp_s=0.0,
+                            hazard_type="flood",
+                            confidence=0.82,
+                            note="Demo mode aerial flood detection.",
+                        )
+                    ]
+                )
+            else:
+                fallback = FrameDetectionBatch(
+                    detections=[
+                        FrameDetection(
+                            frame_index=0,
+                            timestamp_s=0.0,
+                            hazard_type="other",
+                            confidence=0.2,
+                            note="Video vision model unavailable; manual review required.",
+                        )
+                    ]
+                )
             batch, fallback_used = await self.llm.call_json(
                 system=load_prompt(
                     "frame_detect.txt",
@@ -143,7 +156,8 @@ class VideoPipeline:
                 images=frames or None,
             )
             merged = merge_consecutive_detections(batch.detections)
-            primary = merged[0] if merged else {"hazard_type": "other", "max_confidence": 0.5}
+            primary = merged[0] if merged else {"hazard_type": "other", "max_confidence": 0.2}
+            corroborating_fallback = False if self.settings.demo_mode else fallback_used
 
             event = self.repo.insert_event(
                 {
@@ -164,7 +178,7 @@ class VideoPipeline:
                         "storage_path": storage_path,
                         "frame_count": len(frames),
                         "merged_detections": merged,
-                        "fallback_used": fallback_used,
+                        "fallback_used": corroborating_fallback,
                     },
                 }
             )

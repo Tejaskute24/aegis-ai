@@ -1,13 +1,15 @@
-"""Security headers, request ID, and body-size cap middleware."""
+"""Security headers, request ID, and pure-ASGI streaming body-size cap middleware."""
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
@@ -48,41 +50,85 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class BodySizeLimitMiddleware(BaseHTTPMiddleware):
-    """Reject requests whose Content-Length exceeds configured maximum."""
+class BodySizeLimitMiddleware:
+    """Pure ASGI middleware enforcing byte limit on both Content-Length and chunked bodies."""
 
-    def __init__(self, app: Callable[..., Awaitable[None]], max_bytes: int) -> None:
-        super().__init__(app)  # type: ignore[arg-type]
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
         self.max_bytes = max_bytes
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        content_length = request.headers.get("content-length")
-        if content_length is not None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        cl_raw = headers.get(b"content-length")
+        if cl_raw is not None:
             try:
-                if int(content_length) > self.max_bytes:
-                    return JSONResponse(
-                        status_code=413,
-                        content={
-                            "ok": False,
-                            "error": {
-                                "code": "PAYLOAD_TOO_LARGE",
-                                "message": "Request body exceeds maximum allowed size.",
-                            },
-                        },
+                if int(cl_raw.decode("latin-1")) > self.max_bytes:
+                    await self._send_error(
+                        scope,
+                        receive,
+                        send,
+                        413,
+                        "PAYLOAD_TOO_LARGE",
+                        "Request body exceeds maximum allowed size.",
                     )
+                    return
             except ValueError:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "ok": False,
-                        "error": {
-                            "code": "INVALID_CONTENT_LENGTH",
-                            "message": "Invalid Content-Length header.",
-                        },
-                    },
+                await self._send_error(
+                    scope,
+                    receive,
+                    send,
+                    400,
+                    "INVALID_CONTENT_LENGTH",
+                    "Invalid Content-Length header.",
                 )
-        return await call_next(request)
+                return
+
+        bytes_seen = 0
+        exceeded = False
+
+        async def limited_receive() -> Message:
+            nonlocal bytes_seen, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                body = message.get("body", b"")
+                bytes_seen += len(body)
+                if bytes_seen > self.max_bytes:
+                    exceeded = True
+                    raise _BodyTooLargeError()
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except _BodyTooLargeError:
+            if exceeded:
+                await self._send_error(
+                    scope,
+                    receive,
+                    send,
+                    413,
+                    "PAYLOAD_TOO_LARGE",
+                    "Request body exceeds maximum allowed size.",
+                )
+
+    async def _send_error(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        status_code: int,
+        code: str,
+        message: str,
+    ) -> None:
+        response: Any = JSONResponse(
+            status_code=status_code,
+            content={"ok": False, "error": {"code": code, "message": message}},
+        )
+        await response(scope, receive, send)
+
+
+class _BodyTooLargeError(Exception):
+    """Internal signal raised when streaming request body exceeds max_bytes."""

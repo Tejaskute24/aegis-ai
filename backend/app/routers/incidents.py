@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.agents.triage import sort_incidents_for_triage
 from app.deps import get_current_user, require_commander
@@ -17,12 +17,14 @@ router = APIRouter(prefix="/incidents", tags=["incidents"])
 @router.get("")
 async def list_incidents(
     request: Request,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     _user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=100)
     incidents = request.app.state.repo.list_incidents()
     sorted_incidents = sort_incidents_for_triage(incidents)
-    return {"ok": True, "data": sorted_incidents}
+    return {"ok": True, "data": sorted_incidents[offset : offset + limit]}
 
 
 @router.get("/{incident_id}")

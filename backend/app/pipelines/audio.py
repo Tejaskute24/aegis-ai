@@ -70,15 +70,24 @@ class AudioPipeline:
         raw_text = str(transcription.get("text", ""))
         flagged = injection_flag(raw_text)
 
-        fallback = ExtractedCall(
-            hazard_type="flood"
-            if "water" in raw_text.lower() or "flood" in raw_text.lower()
-            else "other",
-            location_text="Kurla" if "kurla" in raw_text.lower() else None,
-            people_at_risk=0,
-            summary=raw_text[:200] or "Emergency audio report received.",
-            urgency_cue=None,
-        )
+        if self.settings.demo_mode:
+            fallback = ExtractedCall(
+                hazard_type="flood"
+                if "water" in raw_text.lower() or "flood" in raw_text.lower()
+                else "other",
+                location_text="Kurla" if "kurla" in raw_text.lower() else None,
+                people_at_risk=0,
+                summary=raw_text[:200] or "Emergency audio report received.",
+                urgency_cue=None,
+            )
+        else:
+            fallback = ExtractedCall(
+                hazard_type="other",
+                location_text=None,
+                people_at_risk=0,
+                summary="Emergency audio report received; automated extraction unavailable.",
+                urgency_cue=None,
+            )
         extracted, fallback_used = await self.llm.call_json(
             system=load_prompt(
                 "extract_call.txt",
@@ -108,7 +117,7 @@ class AudioPipeline:
                     "storage_path": storage_path,
                     "language": transcription.get("language", "unknown"),
                     "injection_flag": flagged,
-                    "fallback_used": fallback_used,
+                    "fallback_used": False if self.settings.demo_mode else fallback_used,
                     "urgency_cue": extracted.urgency_cue,
                     "transcript": raw_text[:1000] if self.settings.app_env != "production" else "",
                 },

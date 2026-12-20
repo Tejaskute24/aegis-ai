@@ -1,6 +1,6 @@
 -- pgTAP tests for RLS, triggers, constraints, and vector dimension
 begin;
-select plan(10);
+select plan(13);
 
 -- 1. All public tables have RLS enabled
 select ok(
@@ -93,8 +93,33 @@ select is(
   'viewer cannot approve plans'
 );
 
--- 6. match_doc_chunks function exists
+-- 6. match_doc_chunks and create_plan_with_citations functions exist
 select has_function('public', 'match_doc_chunks', 'match_doc_chunks RPC exists');
+select has_function('public', 'create_plan_with_citations', 'create_plan_with_citations RPC exists');
+
+-- 7. Test create_plan_with_citations atomic RPC
+select is(
+  (
+    select status from public.create_plan_with_citations(
+      jsonb_build_object(
+        'incident_id', '33333333-3333-3333-3333-333333333333',
+        'status', 'pending',
+        'plan', '{"summary":"rpc test","steps":[]}'::jsonb
+      ),
+      '[]'::jsonb
+    )
+  ),
+  'pending',
+  'create_plan_with_citations inserts pending plan'
+);
+
+-- 8. Test guard_plan_update trigger directly blocks approving rejected plan
+update public.plans set status = 'rejected' where id = '44444444-4444-4444-4444-444444444444';
+select throws_ok(
+  $$update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444'$$,
+  'Cannot approve a rejected plan',
+  'guard_plan_update blocks approving rejected plan'
+);
 
 select * from finish();
 rollback;

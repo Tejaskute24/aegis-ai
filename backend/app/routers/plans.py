@@ -6,9 +6,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import ValidationError
 
+from app.agents.planner import apply_plan_guardrails
 from app.deps import require_commander
-from app.schemas.models import AuthenticatedUser, PlanPatchIn
+from app.schemas.models import AuthenticatedUser, PlanOut, PlanPatchIn
 from app.security.limits import enforce_rate_limit
 
 router = APIRouter(prefix="/plans", tags=["plans"])
@@ -31,15 +33,10 @@ async def patch_plan(
     patch: dict[str, Any] = {}
 
     if body.action == "approve":
-        if current_status == "no_protocol_found":
+        if current_status not in {"pending", "edited"}:
             raise HTTPException(
                 status_code=400,
-                detail="Cannot approve a plan with status 'no_protocol_found'.",
-            )
-        if current_status == "rejected":
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot approve a plan that has already been rejected.",
+                detail=f"Cannot approve a plan with status '{current_status}'.",
             )
         patch = {
             "status": "approved",
@@ -49,14 +46,66 @@ async def patch_plan(
             "note": body.note if body.note is not None else existing.get("note"),
         }
     elif body.action == "edit":
-        if current_status == "rejected":
-            raise HTTPException(status_code=400, detail="Cannot edit a rejected plan.")
-        patch = {
-            "status": "edited",
-            "approved": False,
-            "plan": body.plan if body.plan is not None else existing.get("plan"),
-            "note": body.note if body.note is not None else existing.get("note"),
-        }
+        if current_status not in {"pending", "edited"}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot edit a plan with status '{current_status}'.",
+            )
+        if body.plan is not None:
+            try:
+                edited_plan = PlanOut.model_validate(body.plan)
+            except ValidationError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Edited plan failed schema validation: {exc.errors()[:2]}",
+                ) from exc
+
+            # Re-run grounding guardrails against stored citation chunks & current inventory
+            stored_cits = repo.get_plan_citations(plan_id)
+            chunk_map = {
+                str(c["chunk_id"]): {
+                    "id": str(c["chunk_id"]),
+                    "doc_name": c["doc_name"],
+                    "page": c["page"],
+                    "text": c["snippet"],
+                }
+                for c in stored_cits
+            }
+            if not edited_plan.steps:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Edited plan must contain at least one grounded step.",
+                )
+            inventory_by_type: dict[str, int] = {}
+            for r in repo.list_resources():
+                rtype = str(r["type"])
+                inventory_by_type[rtype] = inventory_by_type.get(rtype, 0) + int(
+                    r.get("quantity", 0)
+                )
+            plan_json, shortages, _ = apply_plan_guardrails(
+                plan_out=edited_plan,
+                retrieved_chunks=chunk_map,
+                inventory_by_type=inventory_by_type,
+            )
+            if len(plan_json["steps"]) != len(edited_plan.steps):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Every edited step must cite a valid stored protocol chunk ID.",
+                )
+            patch = {
+                "status": "edited",
+                "approved": False,
+                "plan": plan_json,
+                "shortages": shortages,
+                "note": body.note if body.note is not None else existing.get("note"),
+            }
+        else:
+            patch = {
+                "status": "edited",
+                "approved": False,
+                "plan": existing.get("plan"),
+                "note": body.note if body.note is not None else existing.get("note"),
+            }
     elif body.action == "reject":
         patch = {
             "status": "rejected",
