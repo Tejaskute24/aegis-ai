@@ -40,7 +40,7 @@ select is(
 );
 reset role;
 
--- 5. Authenticated viewer cannot read audit_log or mutate plans/resources/profiles
+-- 5. Seed test users, profiles, and an incident/plan as superuser before role switch
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'viewer@test.local'),
   ('22222222-2222-2222-2222-222222222222', 'commander@test.local')
@@ -51,6 +51,15 @@ insert into public.profiles (id, email, role) values
   ('22222222-2222-2222-2222-222222222222', 'commander@test.local', 'commander')
 on conflict (id) do nothing;
 
+insert into public.incidents (id, hazard_type, status, verification, severity, triage_severity)
+values ('33333333-3333-3333-3333-333333333333', 'flood', 'open', 'verified', 4, 4)
+on conflict (id) do nothing;
+
+insert into public.plans (id, incident_id, status, approved)
+values ('44444444-4444-4444-4444-444444444444', '33333333-3333-3333-3333-333333333333', 'pending', false)
+on conflict (id) do nothing;
+
+-- Authenticated viewer cannot read audit_log or mutate resources/profiles/plans via RLS
 set local role authenticated;
 set local "request.jwt.claim.sub" = '11111111-1111-1111-1111-111111111111';
 
@@ -60,25 +69,29 @@ select is(
   'viewer cannot read audit_log'
 );
 
-select throws_ok(
-  $$update public.resources set quantity = 999$$,
-  null,
+update public.resources set quantity = 999;
+update public.profiles set role = 'commander' where id = '11111111-1111-1111-1111-111111111111';
+update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
+
+reset role;
+
+select is(
+  (select count(*)::integer from public.resources where quantity = 999),
+  0,
   'viewer cannot update resources'
 );
 
-select throws_ok(
-  $$update public.profiles set role = 'commander' where id = '11111111-1111-1111-1111-111111111111'$$,
-  null,
+select is(
+  (select role from public.profiles where id = '11111111-1111-1111-1111-111111111111'),
+  'viewer',
   'viewer cannot self-escalate role'
 );
 
-select throws_ok(
-  $$update public.plans set status = 'approved'$$,
-  null,
+select is(
+  (select status from public.plans where id = '44444444-4444-4444-4444-444444444444'),
+  'pending',
   'viewer cannot approve plans'
 );
-
-reset role;
 
 -- 6. match_doc_chunks function exists
 select has_function('public', 'match_doc_chunks', 'match_doc_chunks RPC exists');
