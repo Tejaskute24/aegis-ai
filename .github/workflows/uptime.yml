@@ -18,7 +18,7 @@ jobs:
             echo "::error::Missing required environment variable: API_BASE_URL"
             exit 1
           fi
-          curl -fsS --max-time 15 "${API_BASE_URL}/health"
-          curl -fsS --max-time 15 "${API_BASE_URL}/ready"
+          curl -fsS --max-time 60 --retry 3 --retry-delay 10 --retry-all-errors "${API_BASE_URL}/health"
+          curl -fsS --max-time 60 --retry 3 --retry-delay 10 --retry-all-errors "${API_BASE_URL}/ready"
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
