@@ -40,10 +40,10 @@ def find_matching_incident(
     max_distance_m: float = DEFAULT_MAX_DISTANCE_M,
     max_window_minutes: float = DEFAULT_MAX_WINDOW_MINUTES,
 ) -> dict[str, Any] | None:
-    """Match an event to the nearest open incident of the same hazard within 500m & 30m.
+    """Match an event to the nearest open incident within 500m & 30m, regardless of hazard.
 
-    Events with unknown location (lat/lng None) do not merge unless a future explicit
-    rule is added; this is logged intentionally.
+    Merging across hazard types lets compute_verification flag 'conflicting' reports at the
+    same place and time. Events with unknown location (lat/lng None) do not merge.
     """
     ev_lat = event.get("lat")
     ev_lng = event.get("lng")
@@ -52,15 +52,12 @@ def find_matching_incident(
         return None
 
     ev_time = _parse_ts(event.get("created_at"))
-    ev_hazard = event.get("hazard_type")
 
     best_incident: dict[str, Any] | None = None
     best_distance = float("inf")
 
     for inc in open_incidents:
         if inc.get("status") != "open":
-            continue
-        if inc.get("hazard_type") != ev_hazard:
             continue
         inc_lat = inc.get("lat")
         inc_lng = inc.get("lng")

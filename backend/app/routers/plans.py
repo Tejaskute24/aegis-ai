@@ -1,4 +1,4 @@
-"""Plan approval, edit, and reject endpoints (decision C3 explicit audit writes)."""
+"""Plan approval, edit, and reject endpoints (atomic conditional update + audit)."""
 
 from __future__ import annotations
 
@@ -28,12 +28,13 @@ async def patch_plan(
     enforce_rate_limit(request, max_per_minute=30)
     repo = request.app.state.repo
     pid = str(plan_id)
-    existing = repo.get_plan(pid)
+    existing = await run_in_threadpool(repo.get_plan, pid)
     if existing is None:
         raise HTTPException(status_code=404, detail="Plan not found.")
 
     current_status = existing.get("status")
     patch: dict[str, Any] = {}
+    expected_statuses: list[str]
 
     if body.action == "approve":
         if current_status not in {"pending", "edited"}:
@@ -41,6 +42,7 @@ async def patch_plan(
                 status_code=400,
                 detail=f"Cannot approve a plan with status '{current_status}'.",
             )
+        expected_statuses = ["pending", "edited"]
         patch = {
             "status": "approved",
             "approved": True,
@@ -54,6 +56,7 @@ async def patch_plan(
                 status_code=400,
                 detail=f"Cannot edit a plan with status '{current_status}'.",
             )
+        expected_statuses = ["pending", "edited"]
         if body.plan is not None:
             try:
                 edited_plan = PlanOut.model_validate(body.plan)
@@ -64,7 +67,7 @@ async def patch_plan(
                 ) from exc
 
             # Re-run grounding guardrails against stored citation chunks & current inventory
-            stored_cits = repo.get_plan_citations(pid)
+            stored_cits = await run_in_threadpool(repo.get_plan_citations, pid)
             chunk_map = {
                 str(c["chunk_id"]): {
                     "id": str(c["chunk_id"]),
@@ -86,7 +89,7 @@ async def patch_plan(
                 inventory_by_type[rtype] = inventory_by_type.get(rtype, 0) + int(
                     r.get("quantity", 0)
                 )
-            # Subtract quantities reserved by other approved plans on open incidents (B4)
+            # Subtract quantities reserved by other approved plans on open incidents
             approved_plans = await run_in_threadpool(repo.list_approved_plans)
             for approved_plan in approved_plans:
                 if str(approved_plan.get("id")) == pid:
@@ -123,6 +126,7 @@ async def patch_plan(
                 "note": body.note if body.note is not None else existing.get("note"),
             }
     elif body.action == "reject":
+        expected_statuses = ["pending", "edited", "no_protocol_found"]
         patch = {
             "status": "rejected",
             "approved": False,
@@ -130,16 +134,22 @@ async def patch_plan(
             "approved_at": datetime.now(UTC).isoformat(),
             "note": body.note if body.note is not None else existing.get("note"),
         }
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported action '{body.action}'.")
 
-    updated = repo.update_plan(pid, patch)
-    # Decision C3: explicitly record commander actor from verified JWT
-    repo.write_audit(
-        actor=user.id,
-        action=f"plan.{body.action}",
-        entity_type="plans",
-        entity_id=pid,
-        before_state=existing,
-        after_state=updated,
+    # Decision C3: atomic conditional update + explicit actor audit row
+    updated = await run_in_threadpool(
+        repo.update_plan_with_audit,
+        pid,
+        expected_statuses,
+        patch,
+        user.id,
+        f"plan.{body.action}",
     )
+    if updated is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Plan status changed concurrently; please refresh and retry.",
+        )
     await request.app.state.realtime.broadcast("plan.updated", updated)
     return {"ok": True, "data": updated}

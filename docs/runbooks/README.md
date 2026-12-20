@@ -1,9 +1,9 @@
 # Aegis-AI Operational Runbooks
 
-## 1. Deploy Rollback (by image tag)
-1. Identify the last good commit SHA in GitHub Actions or GHCR (`ghcr.io/tejaskute24/aegis-ai/backend:<sha>`).
-2. Revert the bad commit on `main` (`git revert <sha> && git push origin main`) or trigger Render manual deploy of the previous commit.
-3. Verify `/health` returns `200` with the expected `version` and `/ready` returns `200`.
+## 1. Deploy Rollback
+1. Open your Render service (`aegis-ai`) → **Events / Deploys**, select the last healthy deploy, and click **Rollback / Redeploy**, **or**
+2. Run `git revert <bad-sha> && git push origin main` so CI runs and redeploys the reverted commit.
+3. Verify `/health` returns `200` with the expected `version` (`RENDER_GIT_COMMIT`) and `/ready` returns `200`.
 
 ## 2. Key Rotation
 1. Generate a new key in Supabase / LLM / Groq dashboard.

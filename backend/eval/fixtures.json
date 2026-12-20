@@ -1,0 +1,41 @@
+{
+  "wer_samples": [
+    {
+      "reference": "water is rising near kurla station twelve people trapped",
+      "hypothesis": "water is rising near kurla station twelve people trapped"
+    },
+    {
+      "reference": "fire reported inside the warehouse near dadar bridge",
+      "hypothesis": "fire reported inside warehouse near dadar bridge"
+    }
+  ],
+  "frame_samples": [
+    {"expected": "flood", "predicted": "flood"},
+    {"expected": "flood", "predicted": "flood"},
+    {"expected": "fire", "predicted": "fire"},
+    {"expected": "other", "predicted": "flood"}
+  ],
+  "citation_samples": [
+    {
+      "query": "flood rescue boats water level protocol",
+      "expected_doc": "NDMA_Flood_Guidelines.pdf",
+      "expected_page": 14,
+      "returned_doc": "NDMA_Flood_Guidelines.pdf",
+      "returned_page": 14
+    },
+    {
+      "query": "emergency medical triage ambulance staging",
+      "expected_doc": "NDMA_Flood_Guidelines.pdf",
+      "expected_page": 22,
+      "returned_doc": "NDMA_Flood_Guidelines.pdf",
+      "returned_page": 22
+    },
+    {
+      "query": "urban waterlogging mobile generators",
+      "expected_doc": "SDMA_Urban_Rescue_SOP.pdf",
+      "expected_page": 9,
+      "returned_doc": "SDMA_Urban_Rescue_SOP.pdf",
+      "returned_page": 9
+    }
+  ]
+}

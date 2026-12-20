@@ -1,6 +1,8 @@
+# Documentation-only reference blueprint matching the live Render service.
+# Deploys are triggered via the Render deploy hook from .github/workflows/deploy.yml.
 services:
   - type: web
-    name: aegis-ai-staging
+    name: aegis-ai
     runtime: docker
     rootDir: backend
     dockerfilePath: ./Dockerfile

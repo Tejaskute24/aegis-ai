@@ -157,12 +157,15 @@ def create_app(
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, Any]:
+        import os
+
         # Exempt from rate limiting so platform health checks never fail with 429 (D3.2)
+        version = os.getenv("RENDER_GIT_COMMIT") or cfg.app_version
         return {
             "ok": True,
             "data": {
                 "status": "alive",
-                "version": cfg.app_version,
+                "version": version,
                 "built_at": cfg.built_at,
             },
         }
@@ -171,12 +174,14 @@ def create_app(
     async def get_metrics(request: Request) -> Response:
         from fastapi.responses import PlainTextResponse
 
+        from app.deps import get_current_user
         from app.metrics import metrics
 
         if cfg.app_env in {"staging", "production"}:
             auth = request.headers.get("authorization")
-            if not auth:
-                return _error_response(401, "UNAUTHORIZED", "Missing Authorization header.")
+            user = get_current_user(request, authorization=auth, settings=cfg, repo=repo)
+            if user.role != "commander":
+                raise HTTPException(status_code=403, detail="Commander role required.")
         return PlainTextResponse(
             metrics.render(active_ws=realtime.active_count()),
             media_type="text/plain; version=0.0.4",

@@ -2,38 +2,30 @@ name: deploy
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
 permissions:
   contents: read
-  packages: write
+  security-events: write
 
 jobs:
-  build-push:
-    runs-on: ubuntu-latest
-    outputs:
-      digest: "${{ steps.push.outputs.digest }}"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: "${{ github.actor }}"
-          password: "${{ secrets.GITHUB_TOKEN }}"
-      - name: Lowercase repository name for GHCR tag
-        id: meta
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/backend:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-      - id: push
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          push: true
-          tags: ${{ steps.meta.outputs.image }}
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  security:
+    uses: ./.github/workflows/security.yml
+    secrets: inherit
 
   staging:
-    needs: build-push
+    needs: [ci, security]
     runs-on: ubuntu-latest
     environment: staging
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
@@ -57,52 +49,25 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       - name: Trigger deploy
         run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
-      - name: Smoke test
+      - name: Smoke test (wait for new RENDER_GIT_COMMIT on /health)
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
-          for i in $(seq 1 30); do
-            curl -fs "${{ vars.API_BASE_URL }}/health" && break
+          matched=0
+          for i in $(seq 1 36); do
+            body="$(curl -fsS --max-time 10 "${API_BASE_URL}/health" || true)"
+            if echo "$body" | grep -q "$EXPECTED_SHA"; then
+              echo "Health check matched commit $EXPECTED_SHA"
+              matched=1
+              break
+            fi
+            echo "Attempt $i: waiting for $EXPECTED_SHA (got: $body)"
             sleep 5
           done
-          test "$(curl -s -o /dev/null -w '%{http_code}' ${{ vars.API_BASE_URL }}/incidents)" = "401"
-
-  production:
-    needs: staging
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
-        with:
-          version: "2.15.8"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify DEMO_MODE is not enabled in production
-        run: |
-          if [ "${{ vars.DEMO_MODE }}" = "true" ]; then
-            echo "DEMO_MODE must be false in production"
+          if [ "$matched" -ne 1 ]; then
+            echo "::error::/health did not report commit $EXPECTED_SHA in time."
             exit 1
           fi
-      - name: Apply migrations (production project)
-        run: |
-          for v in SUPABASE_PROJECT_REF SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD; do
-            if [ -z "${!v}" ]; then
-              echo "::error::Missing required production secret: $v"
-              exit 1
-            fi
-          done
-          supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-          supabase db push --password "$SUPABASE_DB_PASSWORD"
-        env:
-          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-      - name: Trigger deploy
-        run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
-      - name: Smoke test
-        run: |
-          for i in $(seq 1 30); do
-            curl -fs "${{ vars.API_BASE_URL }}/health" && break
-            sleep 5
-          done
-          test "$(curl -s -o /dev/null -w '%{http_code}' ${{ vars.API_BASE_URL }}/incidents)" = "401"
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${API_BASE_URL}/incidents")"
+          test "$code" = "401"

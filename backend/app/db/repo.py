@@ -591,6 +591,61 @@ class Repository:
         resp = self._client.table("plans").update(update_data).eq("id", plan_id).execute()
         return dict(resp.data[0])
 
+    def update_plan_with_audit(
+        self,
+        plan_id: str,
+        expected_statuses: list[str],
+        patch: dict[str, Any],
+        actor: str,
+        action: str,
+    ) -> dict[str, Any] | None:
+        """Atomically update plan only if status matches, and write audit_log row.
+
+        Returns None on status conflict (caller returns 409).
+        """
+        now = _now_iso()
+        if self.use_memory:
+            with self._lock:
+                existing = self.plans.get(plan_id)
+                if existing is None or str(existing.get("status")) not in expected_statuses:
+                    return None
+                before = dict(existing)
+                existing.update({**patch, "updated_at": now})
+                after = dict(existing)
+                self.audit_log.append(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "actor": actor,
+                        "action": action,
+                        "entity_type": "plans",
+                        "entity_id": plan_id,
+                        "before_state": before,
+                        "after_state": after,
+                        "created_at": now,
+                    }
+                )
+                return after
+        try:
+            resp = self._client.rpc(
+                "update_plan_with_audit",
+                {
+                    "p_plan_id": plan_id,
+                    "p_expected_statuses": expected_statuses,
+                    "p_patch": patch,
+                    "p_actor": actor,
+                    "p_action": action,
+                },
+            ).execute()
+        except Exception as exc:
+            if "40001" in str(exc) or "status conflict" in str(exc).lower():
+                return None
+            raise
+        if isinstance(resp.data, dict):
+            return dict(resp.data)
+        if isinstance(resp.data, list) and resp.data:
+            return dict(resp.data[0])
+        return None
+
     # --- Model Logs & Audit ---
 
     def insert_model_log(self, payload: dict[str, Any]) -> None:

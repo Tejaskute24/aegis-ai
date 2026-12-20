@@ -59,6 +59,16 @@ ruff format --check .
 pytest -q
 ```
 
+## Running Evaluations
+
+```bash
+python eval/wer.py
+python eval/frames.py
+python eval/citations.py
+python eval/retrieval.py
+python eval/verification.py
+```
+
 ## Notes
 
 - Single Uvicorn worker (`--workers 1`) is intentional because `BackgroundTasks` run in-process (decision C7). Stale `running` jobs are marked `failed` on startup.

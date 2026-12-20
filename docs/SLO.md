@@ -7,4 +7,4 @@
 | Auth error rate (unintended 5xx) | < 0.5% | `aegis_requests_total{status="5xx"}` |
 | LLM schema fallback rate | < 5% (non-demo) | `model_logs` where `fallback_used = true` |
 | Recovery Point Objective (RPO) | ≤ 24 h (free) / ≤ 5 min (PITR plan) | Supabase backups |
-| Recovery Time Objective (RTO) | ≤ 30 min | Redeploy previous immutable GHCR digest + DB restore |
+| Recovery Time Objective (RTO) | ≤ 30 min | Redeploy the previous deploy in Render, or `git revert` on `main` + DB restore |
