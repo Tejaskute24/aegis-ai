@@ -117,6 +117,7 @@ select is(
 update public.plans set status = 'rejected' where id = '44444444-4444-4444-4444-444444444444';
 select throws_ok(
   $$update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444'$$,
+  'P0001',
   'Cannot approve a rejected plan',
   'guard_plan_update blocks approving rejected plan'
 );
