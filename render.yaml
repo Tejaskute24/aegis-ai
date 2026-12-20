@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: aegis-ai-staging
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    branch: main
+    autoDeploy: false
+    plan: free
+    region: oregon
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: staging
+      - key: DEMO_MODE
+        value: "true"
+      - key: JWT_MODE
+        value: hs256
+      - key: EMBEDDING_DIM
+        value: "768"
+      - key: RAG_MIN_SIMILARITY
+        value: "0.55"
+      - key: AUTO_DRAFT_PLANS
+        value: "true"
+      - key: INGEST_ENABLED
+        value: "true"
+      - key: WS_ENABLED
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: gemini-2.5-flash
+      - key: LLM_API_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: EMBEDDING_MODEL
+        value: text-embedding-004
+      - key: EMBEDDING_API_URL
+        sync: false
+      - key: SIMULATOR_API_KEY
+        sync: false

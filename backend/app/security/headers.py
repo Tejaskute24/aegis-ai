@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -11,18 +13,24 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.logging_config import request_id_var, route_var
+from app.metrics import metrics
+
+logger = logging.getLogger("aegis.access")
+
 SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
     "Cache-Control": "no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 }
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Attach hardened security headers to every HTTP response."""
+    """Attach hardened security headers (incl. HSTS in staging/prod) to every response."""
 
     async def dispatch(
         self,
@@ -32,11 +40,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         for header, value in SECURITY_HEADERS.items():
             response.headers.setdefault(header, value)
+        settings = getattr(request.app.state, "settings", None)
+        if settings is not None and settings.app_env in {"staging", "production"}:
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
+            )
         return response
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):
-    """Assign and propagate a correlation request ID."""
+    """Assign request ID, propagate ContextVars, log access line, and record metrics."""
 
     async def dispatch(
         self,
@@ -45,9 +58,29 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         request.state.request_id = request_id
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
-        return response
+        tok_id = request_id_var.set(request_id)
+        tok_route = route_var.set(request.url.path)
+        start = time.monotonic()
+        try:
+            response = await call_next(request)
+            latency_s = time.monotonic() - start
+            route = request.scope.get("route")
+            route_tmpl = getattr(route, "path", None) or request.url.path
+            metrics.record_request(request.method, route_tmpl, response.status_code, latency_s)
+            response.headers["X-Request-ID"] = request_id
+            logger.info(
+                "request completed",
+                extra={
+                    "request_id": request_id,
+                    "route": route_tmpl,
+                    "status_code": response.status_code,
+                    "latency_ms": round(latency_s * 1000.0, 2),
+                },
+            )
+            return response
+        finally:
+            request_id_var.reset(tok_id)
+            route_var.reset(tok_route)
 
 
 class BodySizeLimitMiddleware:

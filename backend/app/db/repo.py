@@ -473,9 +473,14 @@ class Repository:
         best_similarity: float,
         incident_id: str | None = None,
     ) -> dict[str, Any]:
+        import hashlib
+
+        # T10 PII hardening: store SHA-256 hash + length instead of raw query text
+        q_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
+        stored_query = f"sha256:{q_hash}:len={len(query)}"
         row = {
             "id": str(uuid.uuid4()),
-            "query": query[:500],
+            "query": stored_query,
             "best_similarity": max(0.0, min(1.0, best_similarity)),
             "incident_id": incident_id,
             "created_at": _now_iso(),

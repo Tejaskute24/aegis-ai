@@ -20,7 +20,10 @@ class Settings(BaseSettings):
     )
 
     app_env: Literal["dev", "test", "staging", "production"] = "dev"
+    app_version: str = Field(default="dev")
+    built_at: str = Field(default="unknown")
     frontend_origin: str = Field(..., min_length=1)
+    forwarded_allow_ips: str = Field(default="127.0.0.1")
 
     supabase_url: str = Field(..., min_length=1)
     supabase_service_role_key: str = Field(..., min_length=1)
@@ -51,6 +54,8 @@ class Settings(BaseSettings):
 
     rag_min_similarity: float = Field(default=0.55, ge=0.0, le=1.0)
     auto_draft_plans: bool = True
+    ingest_enabled: bool = True
+    ws_enabled: bool = True
     demo_mode: bool = False
     simulator_api_key: str | None = None
 

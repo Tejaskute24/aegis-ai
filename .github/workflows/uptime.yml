@@ -1,0 +1,23 @@
+name: uptime
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check staging /health and /ready
+        run: |
+          if [ -z "${API_BASE_URL}" ]; then
+            echo "API_BASE_URL variable not set; skipping."
+            exit 0
+          fi
+          curl -fsS --max-time 15 "${API_BASE_URL}/health"
+          curl -fsS --max-time 15 "${API_BASE_URL}/ready"
+        env:
+          API_BASE_URL: ${{ vars.STAGING_API_BASE_URL }}

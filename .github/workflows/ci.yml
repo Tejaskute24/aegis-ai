@@ -27,7 +27,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy app
-      - run: python -m pytest -q --cov=app --cov-report=xml --cov-fail-under=80
+      - run: python -m pytest -q --cov=app --cov-report=xml --cov-fail-under=85
         env:
           APP_ENV: test
           FRONTEND_ORIGIN: http://localhost:5173

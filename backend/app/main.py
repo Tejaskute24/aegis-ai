@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -156,9 +156,31 @@ def create_app(
         return _error_response(500, "INTERNAL_ERROR", "An internal error occurred.")
 
     @app.get("/health", tags=["health"])
-    async def health(request: Request) -> dict[str, Any]:
-        enforce_rate_limit(request, max_per_minute=100)
-        return {"ok": True, "data": {"status": "alive"}}
+    async def health() -> dict[str, Any]:
+        # Exempt from rate limiting so platform health checks never fail with 429 (D3.2)
+        return {
+            "ok": True,
+            "data": {
+                "status": "alive",
+                "version": cfg.app_version,
+                "built_at": cfg.built_at,
+            },
+        }
+
+    @app.get("/metrics", tags=["ops"], response_model=None)
+    async def get_metrics(request: Request) -> Response:
+        from fastapi.responses import PlainTextResponse
+
+        from app.metrics import metrics
+
+        if cfg.app_env in {"staging", "production"}:
+            auth = request.headers.get("authorization")
+            if not auth:
+                return _error_response(401, "UNAUTHORIZED", "Missing Authorization header.")
+        return PlainTextResponse(
+            metrics.render(active_ws=realtime.active_count()),
+            media_type="text/plain; version=0.0.4",
+        )
 
     @app.get("/ready", tags=["health"], response_model=None)
     async def ready(request: Request) -> dict[str, Any] | JSONResponse:

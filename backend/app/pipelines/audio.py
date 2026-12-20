@@ -123,4 +123,8 @@ class AudioPipeline:
                 },
             }
         )
-        return {"event": event, "transcript": raw_text, "cached": False}
+        return {
+            "event": event,
+            "transcript": "" if self.settings.app_env == "production" else raw_text,
+            "cached": False,
+        }
