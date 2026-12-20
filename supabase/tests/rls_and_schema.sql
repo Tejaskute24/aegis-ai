@@ -1,6 +1,6 @@
 -- pgTAP tests for RLS, triggers, constraints, and vector dimension
 begin;
-select plan(13);
+select plan(18);
 
 -- 1. All public tables have RLS enabled
 select ok(
@@ -26,7 +26,7 @@ select is(
   'doc_chunks.embedding is vector(768)'
 );
 
--- 4. Anon cannot read incidents
+-- 4-5. Anon cannot read incidents or audit_log
 set local role anon;
 select is(
   (select count(*)::integer from public.incidents),
@@ -40,7 +40,7 @@ select is(
 );
 reset role;
 
--- 5. Seed test users, profiles, and an incident/plan as superuser before role switch
+-- Seed test users, profiles, an incident, and plans as superuser before role switch
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'viewer@test.local'),
   ('22222222-2222-2222-2222-222222222222', 'commander@test.local')
@@ -55,11 +55,13 @@ insert into public.incidents (id, hazard_type, status, verification, severity, t
 values ('33333333-3333-3333-3333-333333333333', 'flood', 'open', 'verified', 4, 4)
 on conflict (id) do nothing;
 
-insert into public.plans (id, incident_id, status, approved)
-values ('44444444-4444-4444-4444-444444444444', '33333333-3333-3333-3333-333333333333', 'pending', false)
+insert into public.plans (id, incident_id, status, approved) values
+  ('44444444-4444-4444-4444-444444444444', '33333333-3333-3333-3333-333333333333', 'pending', false),
+  ('55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'no_protocol_found', false),
+  ('66666666-6666-6666-6666-666666666666', '33333333-3333-3333-3333-333333333333', 'rejected', false)
 on conflict (id) do nothing;
 
--- Authenticated viewer cannot read audit_log or mutate resources/profiles/plans via RLS
+-- 6-7. Authenticated viewer cannot read audit_log or update plans (BEFORE trigger raises)
 set local role authenticated;
 set local "request.jwt.claim.sub" = '11111111-1111-1111-1111-111111111111';
 
@@ -69,12 +71,22 @@ select is(
   'viewer cannot read audit_log'
 );
 
+select throws_ok(
+  $$update public.plans set status = 'approved'
+    where id = '44444444-4444-4444-4444-444444444444'$$,
+  'P0001',
+  'Only commanders may update plans',
+  'guard trigger blocks viewer from updating plans'
+);
+
+-- No UPDATE RLS policy on resources or profiles, so these affect 0 rows without raising
 update public.resources set quantity = 999;
 update public.profiles set role = 'commander' where id = '11111111-1111-1111-1111-111111111111';
-update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
 
 reset role;
+reset "request.jwt.claim.sub";
 
+-- 8-10. Verify viewer mutations had no effect
 select is(
   (select count(*)::integer from public.resources where quantity = 999),
   0,
@@ -93,11 +105,11 @@ select is(
   'viewer cannot approve plans'
 );
 
--- 6. match_doc_chunks and create_plan_with_citations functions exist
+-- 11-12. RPC functions exist
 select has_function('public', 'match_doc_chunks', 'match_doc_chunks RPC exists');
 select has_function('public', 'create_plan_with_citations', 'create_plan_with_citations RPC exists');
 
--- 7. Test create_plan_with_citations atomic RPC
+-- 13. Test create_plan_with_citations atomic RPC
 select is(
   (
     select status from public.create_plan_with_citations(
@@ -113,21 +125,47 @@ select is(
   'create_plan_with_citations inserts pending plan'
 );
 
--- 8. Test guard_plan_update trigger directly blocks approving rejected plan
-update public.plans set status = 'rejected' where id = '44444444-4444-4444-4444-444444444444';
-do $$
-begin
-  update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
-exception
-  when raise_exception then
-    null;
-end;
-$$;
+-- 14-16. Commander approves pending plan (default role bypasses RLS; auth.uid() resolves to commander)
+set local "request.jwt.claim.sub" = '22222222-2222-2222-2222-222222222222';
+update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
+
 select is(
   (select status from public.plans where id = '44444444-4444-4444-4444-444444444444'),
-  'rejected',
+  'approved',
+  'commander can approve pending plan'
+);
+
+select is(
+  (select approved from public.plans where id = '44444444-4444-4444-4444-444444444444'),
+  true,
+  'commander approve sets approved=true'
+);
+
+select is(
+  (select approved_by from public.plans where id = '44444444-4444-4444-4444-444444444444'),
+  '22222222-2222-2222-2222-222222222222'::uuid,
+  'commander approve sets approved_by to commander uuid'
+);
+
+-- 17. Commander cannot approve a no_protocol_found plan
+select throws_ok(
+  $$update public.plans set status = 'approved'
+    where id = '55555555-5555-5555-5555-555555555555'$$,
+  'P0001',
+  'Cannot approve a no_protocol_found plan',
+  'guard_plan_update blocks approving no_protocol_found plan'
+);
+
+-- 18. Commander cannot approve a rejected plan
+select throws_ok(
+  $$update public.plans set status = 'approved'
+    where id = '66666666-6666-6666-6666-666666666666'$$,
+  'P0001',
+  'Cannot approve a rejected plan',
   'guard_plan_update blocks approving rejected plan'
 );
+
+reset "request.jwt.claim.sub";
 
 select * from finish();
 rollback;
