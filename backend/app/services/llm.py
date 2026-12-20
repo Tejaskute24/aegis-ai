@@ -30,8 +30,7 @@ class LLMService:
         self.repo = repo
 
     def _hash_input(self, system: str, user: str) -> str:
-        digest = hashlib.sha256(f"{system}\n---\n{user}".encode()).hexdigest()
-        return digest
+        return hashlib.sha256(f"{system}\n---\n{user}".encode()).hexdigest()
 
     async def _invoke_provider(
         self,

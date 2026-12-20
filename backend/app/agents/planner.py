@@ -3,23 +3,15 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 from app.config import Settings
 from app.db.repo import Repository
+from app.prompts import load_prompt
 from app.schemas.models import PlanOut, PlanStep, PlanStepResource
 from app.security.sanitize import wrap
 from app.services.llm import LLMService
 from app.services.rag import RagService
-
-_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "planner.txt"
-
-
-def _load_prompt() -> str:
-    if _PROMPT_PATH.exists():
-        return _PROMPT_PATH.read_text(encoding="utf-8")
-    return "Draft a response plan using ONLY <protocol_chunk> and <inventory>."
 
 
 def apply_plan_guardrails(
@@ -180,7 +172,10 @@ class PlannerAgent:
         )
 
         plan_out, _ = await self.llm.call_json(
-            system=_load_prompt(),
+            system=load_prompt(
+                "planner.txt",
+                "Draft a response plan using ONLY <protocol_chunk> and <inventory>.",
+            ),
             user=f"{inc_xml}\n\n{inv_xml}\n\n{chunk_xml}",
             schema=PlanOut,
             fallback=fallback,

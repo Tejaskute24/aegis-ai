@@ -3,20 +3,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
+from app.prompts import load_prompt
 from app.schemas.models import VerifierReasonOut
 from app.security.sanitize import wrap
 from app.services.llm import LLMService
-
-_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "verifier_reason.txt"
-
-
-def _load_prompt() -> str:
-    if _PROMPT_PATH.exists():
-        return _PROMPT_PATH.read_text(encoding="utf-8")
-    return "Explain severity and verification using ONLY <evidence>."
 
 
 class VerifierAgent:
@@ -39,7 +31,10 @@ class VerifierAgent:
         }
         fallback = VerifierReasonOut(reason=default_reason)
         out, fallback_used = await self.llm.call_json(
-            system=_load_prompt(),
+            system=load_prompt(
+                "verifier_reason.txt",
+                "Explain severity and verification using ONLY <evidence>.",
+            ),
             user=wrap("evidence", json.dumps(evidence)),
             schema=VerifierReasonOut,
             fallback=fallback,

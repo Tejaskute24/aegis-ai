@@ -48,12 +48,7 @@ def _is_mp4(header: bytes) -> bool:
 
 
 def _looks_like_executable(header: bytes) -> bool:
-    return (
-        header.startswith(b"MZ")
-        or header.startswith(b"\x7fELF")
-        or header.startswith(b"\xfe\xed\xfa")
-        or header.startswith(b"\xca\xfe\xba\xbe")
-    )
+    return header.startswith((b"MZ", b"\x7fELF", b"\xfe\xed\xfa", b"\xca\xfe\xba\xbe"))
 
 
 def validate_upload(

@@ -3,25 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 from typing import Any
 
 from app.config import Settings
 from app.db.repo import Repository
+from app.prompts import load_prompt
 from app.schemas.models import ExtractedCall
 from app.security.sanitize import injection_flag, wrap
 from app.security.uploads import AUDIO_EXTENSIONS, validate_upload
 from app.services.geocode import GeocodeService
 from app.services.llm import LLMService
 from app.services.whisper import WhisperService
-
-_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "extract_call.txt"
-
-
-def _load_prompt() -> str:
-    if _PROMPT_PATH.exists():
-        return _PROMPT_PATH.read_text(encoding="utf-8")
-    return "Extract structured emergency call facts from <transcript>."
 
 
 class AudioPipeline:
@@ -88,7 +80,10 @@ class AudioPipeline:
             urgency_cue=None,
         )
         extracted, fallback_used = await self.llm.call_json(
-            system=_load_prompt(),
+            system=load_prompt(
+                "extract_call.txt",
+                "Extract structured emergency call facts from <transcript>.",
+            ),
             user=wrap("transcript", raw_text),
             schema=ExtractedCall,
             fallback=fallback,
