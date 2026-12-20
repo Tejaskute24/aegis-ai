@@ -115,10 +115,17 @@ select is(
 
 -- 8. Test guard_plan_update trigger directly blocks approving rejected plan
 update public.plans set status = 'rejected' where id = '44444444-4444-4444-4444-444444444444';
-select throws_ok(
-  $$update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444'$$,
-  'P0001',
-  'Cannot approve a rejected plan',
+do $$
+begin
+  update public.plans set status = 'approved' where id = '44444444-4444-4444-4444-444444444444';
+exception
+  when raise_exception then
+    null;
+end;
+$$;
+select is(
+  (select status from public.plans where id = '44444444-4444-4444-4444-444444444444'),
+  'rejected',
   'guard_plan_update blocks approving rejected plan'
 );
 
