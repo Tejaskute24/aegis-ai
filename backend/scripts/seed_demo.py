@@ -1,23 +1,37 @@
-"""Seed demo protocol chunks into the configured repository."""
+"""Seed demo protocol chunks using the same embedding path as RagService."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db.repo import Repository
+from app.services.llm import LLMService
 from app.services.rag import hash_embed
 
 
-def seed_protocols(repo: Repository, embedding_dim: int) -> int:
+async def _embed_entries(
+    texts: list[str],
+    settings: Settings,
+    llm: LLMService,
+) -> list[list[float]]:
+    if not settings.demo_mode and settings.embedding_api_url:
+        return await llm.embed(texts)
+    return [hash_embed(t, dim=settings.embedding_dim) for t in texts]
+
+
+async def aseed_protocols(repo: Repository, settings: Settings) -> int:
     data_path = Path(__file__).resolve().parent.parent / "demo_data" / "sample_protocols.json"
     entries = json.loads(data_path.read_text(encoding="utf-8"))
-    for entry in entries:
-        emb = hash_embed(entry["text"], dim=embedding_dim)
+    texts = [str(entry["text"]) for entry in entries]
+    llm = LLMService(settings, repo)
+    embeddings = await _embed_entries(texts, settings, llm)
+    for entry, emb in zip(entries, embeddings, strict=True):
         repo.insert_doc_chunk(
             doc_name=entry["doc_name"],
             page=int(entry["page"]),
@@ -27,10 +41,14 @@ def seed_protocols(repo: Repository, embedding_dim: int) -> int:
     return len(entries)
 
 
+def seed_protocols(repo: Repository, settings: Settings) -> int:
+    return asyncio.run(aseed_protocols(repo, settings))
+
+
 def main() -> int:
     cfg = get_settings()
     repo = Repository(cfg)
-    count = seed_protocols(repo, cfg.embedding_dim)
+    count = seed_protocols(repo, cfg)
     print(f"Seeded {count} demo protocol chunk(s).")
     return 0
 
