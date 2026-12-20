@@ -1,6 +1,6 @@
 # Compile with hashes using:
 #   pip-compile --generate-hashes requirements.in -o requirements.txt
-fastapi>=0.115.0
+fastapi>=0.168.1
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
 pydantic-settings>=2.6.0
