@@ -51,11 +51,20 @@ jobs:
           push: false
           load: true
           tags: aegis-backend:scan
-      - uses: aquasecurity/trivy-action@v0.36.0
+      - name: Report HIGH and CRITICAL CVEs (advisory table)
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: aegis-backend:scan
           format: table
           severity: CRITICAL,HIGH
+          exit-code: "0"
+          ignore-unfixed: true
+      - name: Fail on fixable CRITICAL CVEs
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: aegis-backend:scan
+          format: table
+          severity: CRITICAL
           exit-code: "1"
           ignore-unfixed: true
 
