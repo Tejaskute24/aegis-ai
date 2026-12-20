@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     groq_api_key: str = Field(..., min_length=1)
 
     embedding_model: str = Field(..., min_length=1)
+    embedding_api_url: str | None = None
     embedding_dim: int = Field(default=768, gt=0)
 
     max_audio_mb: float = Field(default=15.0, gt=0)
@@ -61,6 +62,15 @@ class Settings(BaseSettings):
             raise ValueError("SUPABASE_JWKS_URL is required when JWT_MODE=jwks")
         if self.app_env == "production" and self.demo_mode:
             raise ValueError("DEMO_MODE must be false in production")
+        if not self.demo_mode and self.app_env in {"staging", "production"}:
+            if not self.llm_api_url:
+                raise ValueError(
+                    "LLM_API_URL is required when DEMO_MODE=false in staging/production"
+                )
+            if not self.embedding_api_url:
+                raise ValueError(
+                    "EMBEDDING_API_URL is required when DEMO_MODE=false in staging/production"
+                )
         if self.frontend_origin == "*":
             raise ValueError("FRONTEND_ORIGIN cannot be wildcard '*'")
         return self

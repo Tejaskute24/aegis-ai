@@ -1,6 +1,6 @@
--- pgTAP tests for RLS, triggers, constraints, and vector dimension
+-- pgTAP tests for RLS, triggers, constraints, RPC privileges, and vector dimension
 begin;
-select plan(19);
+select plan(32);
 
 -- 1. All public tables have RLS enabled
 select ok(
@@ -59,6 +59,16 @@ insert into public.plans (id, incident_id, status, approved) values
   ('44444444-4444-4444-4444-444444444444', '33333333-3333-3333-3333-333333333333', 'pending', false),
   ('55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'no_protocol_found', false),
   ('66666666-6666-6666-6666-666666666666', '33333333-3333-3333-3333-333333333333', 'rejected', false)
+on conflict (id) do nothing;
+
+insert into public.audit_log (id, actor, action, entity_type, entity_id)
+values (
+  '77777777-7777-7777-7777-777777777777',
+  '22222222-2222-2222-2222-222222222222',
+  'test.seed',
+  'plans',
+  '44444444-4444-4444-4444-444444444444'
+)
 on conflict (id) do nothing;
 
 -- 6. RLS checks as authenticated viewer (no UPDATE policies -> 0 rows updated, no error)
@@ -183,6 +193,83 @@ select throws_ok(
 
 reset "request.jwt.claim.sub";
 reset "request.jwt.claims";
+
+-- 20-22. B1: create_plan_with_citations privileges
+select is(
+  has_function_privilege('anon', 'public.create_plan_with_citations(jsonb,jsonb)', 'execute'),
+  false,
+  'anon cannot execute create_plan_with_citations'
+);
+select is(
+  has_function_privilege('authenticated', 'public.create_plan_with_citations(jsonb,jsonb)', 'execute'),
+  false,
+  'authenticated cannot execute create_plan_with_citations'
+);
+select is(
+  has_function_privilege('service_role', 'public.create_plan_with_citations(jsonb,jsonb)', 'execute'),
+  true,
+  'service_role can execute create_plan_with_citations'
+);
+
+-- 23-28. B2: helper RPC privileges
+select is(
+  has_function_privilege('anon', 'public.get_doc_chunks_embedding_dim()', 'execute'),
+  false,
+  'anon cannot execute get_doc_chunks_embedding_dim'
+);
+select is(
+  has_function_privilege('authenticated', 'public.get_doc_chunks_embedding_dim()', 'execute'),
+  false,
+  'authenticated cannot execute get_doc_chunks_embedding_dim'
+);
+select is(
+  has_function_privilege('service_role', 'public.get_doc_chunks_embedding_dim()', 'execute'),
+  true,
+  'service_role can execute get_doc_chunks_embedding_dim'
+);
+select is(
+  has_function_privilege('anon', 'public.match_doc_chunks(vector,integer)', 'execute'),
+  false,
+  'anon cannot execute match_doc_chunks'
+);
+select is(
+  has_function_privilege('authenticated', 'public.match_doc_chunks(vector,integer)', 'execute'),
+  false,
+  'authenticated cannot execute match_doc_chunks'
+);
+select is(
+  has_function_privilege('service_role', 'public.match_doc_chunks(vector,integer)', 'execute'),
+  true,
+  'service_role can execute match_doc_chunks'
+);
+
+-- 29-30. B3: audit_log immutability
+select throws_ok(
+  $$update public.audit_log set action = 'tampered'
+    where id = '77777777-7777-7777-7777-777777777777'$$,
+  'P0001',
+  'audit_log is append-only',
+  'audit_log blocks updates'
+);
+select throws_ok(
+  $$delete from public.audit_log
+    where id = '77777777-7777-7777-7777-777777777777'$$,
+  'P0001',
+  'audit_log is append-only',
+  'audit_log blocks deletes'
+);
+
+-- 31. B4: incidents.resolved_at exists
+select has_column('public', 'incidents', 'resolved_at', 'incidents.resolved_at column exists');
+
+-- 32. B5: plans approved constraint rejects approved=true without approved_by
+select throws_ok(
+  $$insert into public.plans (incident_id, status, approved, approved_by)
+    values ('33333333-3333-3333-3333-333333333333', 'approved', true, null)$$,
+  '23514',
+  null,
+  'chk_plans_approved_state blocks approved=true with null approved_by'
+);
 
 select * from finish();
 rollback;

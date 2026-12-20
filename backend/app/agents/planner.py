@@ -104,7 +104,7 @@ class PlannerAgent:
         location = str(incident.get("location_name") or "reported area")
         query = f"{hazard} emergency response protocol evacuation rescue resources"
 
-        chunks, best_sim = self.rag.retrieve(query, k=6)
+        chunks, best_sim = await self.rag.aretrieve(query, k=6)
         unverified_flag = incident.get("verification") != "verified"
 
         if not chunks or best_sim < self.settings.rag_min_similarity:

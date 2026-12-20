@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from app.agents.planner import apply_plan_guardrails
 from app.deps import require_commander
@@ -77,11 +78,24 @@ async def patch_plan(
                     detail="Edited plan must contain at least one grounded step.",
                 )
             inventory_by_type: dict[str, int] = {}
-            for r in repo.list_resources():
+            resources = await run_in_threadpool(repo.list_resources)
+            for r in resources:
                 rtype = str(r["type"])
                 inventory_by_type[rtype] = inventory_by_type.get(rtype, 0) + int(
                     r.get("quantity", 0)
                 )
+            # Subtract quantities reserved by other approved plans on open incidents (B4)
+            approved_plans = await run_in_threadpool(repo.list_approved_plans)
+            for approved_plan in approved_plans:
+                if str(approved_plan.get("id")) == plan_id:
+                    continue
+                for step in (approved_plan.get("plan") or {}).get("steps", []):
+                    for res in step.get("resources", []):
+                        rtype = str(res.get("type", ""))
+                        if rtype in inventory_by_type:
+                            inventory_by_type[rtype] = max(
+                                0, inventory_by_type[rtype] - int(res.get("quantity", 0))
+                            )
             plan_json, shortages, _ = apply_plan_guardrails(
                 plan_out=edited_plan,
                 retrieved_chunks=chunk_map,

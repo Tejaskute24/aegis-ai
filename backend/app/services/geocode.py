@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -45,7 +46,7 @@ class GeocodeService:
             return self._cache[normalized]
 
         for name, coords in MUMBAI_LOCALITIES.items():
-            if name in normalized:
+            if re.search(rf"\b{re.escape(name)}\b", normalized):
                 self._cache[normalized] = coords
                 return coords
 

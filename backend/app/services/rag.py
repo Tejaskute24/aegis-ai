@@ -45,12 +45,22 @@ class RagService:
         self.repo = repo
         self.llm = llm
 
-    def embed_query(self, text: str) -> list[float]:
+    async def embed_query(self, text: str) -> list[float]:
+        if not self.settings.demo_mode and self.settings.embedding_api_url:
+            vectors = await self.llm.embed([text])
+            return vectors[0]
         return hash_embed(text, dim=self.settings.embedding_dim)
 
     def retrieve(self, query: str, k: int = 6) -> tuple[list[dict[str, Any]], float]:
-        """Return matching chunks and best similarity score in [0, 1]."""
-        emb = self.embed_query(query)
+        """Return matching chunks and best similarity score in [0, 1] (sync demo/test path)."""
+        emb = hash_embed(query, dim=self.settings.embedding_dim)
+        chunks = self.repo.match_doc_chunks(emb, match_count=k)
+        best = max((float(c.get("similarity", 0.0)) for c in chunks), default=0.0)
+        return chunks, best
+
+    async def aretrieve(self, query: str, k: int = 6) -> tuple[list[dict[str, Any]], float]:
+        """Async retrieve using live embeddings when configured, else hash_embed."""
+        emb = await self.embed_query(query)
         chunks = self.repo.match_doc_chunks(emb, match_count=k)
         best = max((float(c.get("similarity", 0.0)) for c in chunks), default=0.0)
         return chunks, best
@@ -80,7 +90,7 @@ class RagService:
         incident_id: str | None = None,
     ) -> RagAnswerOut:
         """Answer using ONLY retrieved protocol chunks; refuse below threshold."""
-        chunks, best_sim = self.retrieve(query, k=k)
+        chunks, best_sim = await self.aretrieve(query, k=k)
         if not chunks or best_sim < self.settings.rag_min_similarity:
             return self._refuse(query, best_sim, incident_id=incident_id)
 

@@ -26,14 +26,14 @@ async def ws_live(websocket: WebSocket, token: str | None = Query(default=None))
     repo = websocket.app.state.repo
     try:
         claims = verify_jwt_token(token, settings)
-    except jwt.InvalidTokenError:
+    except jwt.PyJWTError:
         await websocket.close(code=4401, reason="Invalid or expired token")
         return
 
     user_id = str(claims["sub"])
-    role = repo.get_role(user_id)
-    if role not in {"viewer", "commander"}:
-        await websocket.close(code=4403, reason="Unauthorized role")
+    profile = repo.get_profile(user_id)
+    if profile is None or profile.get("role") not in {"viewer", "commander"}:
+        await websocket.close(code=4403, reason="Profile not provisioned")
         return
 
     exp = int(claims["exp"]) if claims.get("exp") is not None else None

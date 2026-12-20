@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db.repo import Repository
+from app.services.llm import LLMService
 from app.services.rag import hash_embed
 
 
@@ -28,17 +30,31 @@ def chunk_text(text: str, chunk_words: int = 350, overlap_words: int = 60) -> li
     return chunks
 
 
-def ingest_pdf(pdf_path: Path, repo: Repository, embedding_dim: int) -> int:
+async def _embed_chunks(
+    texts: list[str],
+    settings: Settings,
+    llm: LLMService,
+) -> list[list[float]]:
+    if not settings.demo_mode and settings.embedding_api_url:
+        return await llm.embed(texts)
+    return [hash_embed(t, dim=settings.embedding_dim) for t in texts]
+
+
+def ingest_pdf(pdf_path: Path, repo: Repository, settings: Settings) -> int:
     import fitz  # PyMuPDF
 
+    llm = LLMService(settings, repo)
     doc = fitz.open(str(pdf_path))
     inserted = 0
     try:
         for page_index in range(len(doc)):
             page = doc[page_index]
             page_text = page.get_text("text") or ""
-            for chunk in chunk_text(page_text):
-                emb = hash_embed(chunk, dim=embedding_dim)
+            chunks = chunk_text(page_text)
+            if not chunks:
+                continue
+            embeddings = asyncio.run(_embed_chunks(chunks, settings, llm))
+            for chunk, emb in zip(chunks, embeddings, strict=True):
                 repo.insert_doc_chunk(
                     doc_name=pdf_path.name,
                     page=page_index + 1,
@@ -60,7 +76,7 @@ def main() -> int:
         return 1
     cfg = get_settings()
     repo = Repository(cfg)
-    count = ingest_pdf(args.pdf, repo, cfg.embedding_dim)
+    count = ingest_pdf(args.pdf, repo, cfg)
     print(f"Ingested {count} chunk(s) from {args.pdf.name}.")
     return 0
 

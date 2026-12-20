@@ -140,6 +140,13 @@ class PlanPatchIn(StrictModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class IncidentPatchIn(StrictModel):
+    """Commander update to incident lifecycle status."""
+
+    status: Literal["open", "monitoring", "resolved"]
+    note: str | None = Field(default=None, max_length=300)
+
+
 class ResourcePatchIn(StrictModel):
     """Commander update to resource inventory."""
 

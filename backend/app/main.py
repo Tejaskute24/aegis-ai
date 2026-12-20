@@ -82,10 +82,14 @@ def create_app(
             raise RuntimeError(f"EMBEDDING_DIM mismatch: config={cfg.embedding_dim}, db={db_dim}")
         yield
 
+    is_prod = cfg.app_env == "production"
     app = FastAPI(
         title="Aegis-AI Backend",
         version="0.1.0",
         lifespan=lifespan,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
 
     app.state.settings = cfg
@@ -104,9 +108,16 @@ def create_app(
 
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestIdMiddleware)
+    # Per-route streaming body caps: 1 MB default for JSON routes (A4)
+    default_json_cap = 1024 * 1024
+    overhead = 2 * 1024 * 1024
     app.add_middleware(
         BodySizeLimitMiddleware,
-        max_bytes=int(cfg.max_request_body_mb * 1024 * 1024),
+        max_bytes=min(default_json_cap, int(cfg.max_request_body_mb * 1024 * 1024)),
+        path_limits={
+            "/ingest/video": int(cfg.max_video_mb * 1024 * 1024) + overhead,
+            "/ingest/audio": int(cfg.max_audio_mb * 1024 * 1024) + overhead,
+        },
     )
     # Added LAST so CORSMiddleware is outermost and 413 responses carry CORS headers (Fix 8)
     app.add_middleware(

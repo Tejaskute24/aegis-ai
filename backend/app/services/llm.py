@@ -152,3 +152,65 @@ class LLMService:
             last_error,
         )
         return fallback, True
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        """Call configured OpenAI-compatible embeddings endpoint with dim assertion."""
+        if not texts:
+            return []
+        if not self.settings.embedding_api_url:
+            raise RuntimeError("EMBEDDING_API_URL is not configured.")
+
+        input_hash = self._hash_input("embed", "\n".join(texts))
+        headers = {
+            "Authorization": f"Bearer {self.settings.llm_api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": self.settings.embedding_model,
+            "input": texts,
+        }
+        start = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
+                resp = await client.post(
+                    self.settings.embedding_api_url,
+                    headers=headers,
+                    json=payload,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+            vectors: list[list[float]] = [
+                [float(x) for x in item["embedding"]] for item in body["data"]
+            ]
+            if len(vectors) != len(texts):
+                raise RuntimeError(f"Expected {len(texts)} embeddings, got {len(vectors)}.")
+            for vec in vectors:
+                if len(vec) != self.settings.embedding_dim:
+                    raise RuntimeError(
+                        f"Embedding dim {len(vec)} != configured {self.settings.embedding_dim}"
+                    )
+            latency_ms = round((time.monotonic() - start) * 1000.0, 2)
+            self.repo.insert_model_log(
+                {
+                    "model": self.settings.embedding_model,
+                    "input_hash": input_hash,
+                    "latency_ms": latency_ms,
+                    "output_json": {"count": len(vectors), "dim": self.settings.embedding_dim},
+                    "fallback_used": False,
+                    "error": None,
+                }
+            )
+            return vectors
+        except Exception as exc:
+            latency_ms = round((time.monotonic() - start) * 1000.0, 2)
+            self.repo.insert_model_log(
+                {
+                    "model": self.settings.embedding_model,
+                    "input_hash": input_hash,
+                    "latency_ms": latency_ms,
+                    "output_json": None,
+                    "fallback_used": False,
+                    "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                }
+            )
+            raise

@@ -18,8 +18,10 @@ Copy `.env.example` to `.env` and populate values. No secrets have default value
 | `SUPABASE_JWT_ISSUER` | no | Optional issuer verification |
 | `LLM_API_KEY` | yes | LLM provider API key |
 | `LLM_MODEL` | yes | LLM model identifier |
+| `LLM_API_URL` | if `DEMO_MODE=false` (staging/prod) | OpenAI-compatible chat completions URL |
 | `GROQ_API_KEY` | yes | Groq Whisper API key |
 | `EMBEDDING_MODEL` | yes | Embedding model identifier |
+| `EMBEDDING_API_URL` | if `DEMO_MODE=false` (staging/prod) | OpenAI-compatible embeddings URL |
 | `EMBEDDING_DIM` | no | Default `768` (asserted against DB column) |
 | `MAX_AUDIO_MB` | no | Default `15` |
 | `MAX_VIDEO_MB` | no | Default `100` |
@@ -40,6 +42,7 @@ Copy `.env.example` to `.env` and populate values. No secrets have default value
 | `GET` | `/jobs/{id}` | authenticated | 100/min |
 | `GET` | `/incidents` | authenticated | 100/min |
 | `GET` | `/incidents/{id}` | authenticated | 100/min |
+| `PATCH` | `/incidents/{id}` | commander | 30/min |
 | `POST` | `/incidents/{id}/plan` | commander | 5/min |
 | `PATCH` | `/plans/{id}` | commander | 30/min |
 | `GET` | `/resources` | authenticated | 100/min |

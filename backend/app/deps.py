@@ -88,11 +88,14 @@ def get_current_user(
         claims = verify_jwt_token(token, settings)
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status_code=401, detail="Token has expired.") from exc
-    except jwt.InvalidTokenError as exc:
+    except jwt.PyJWTError as exc:
         raise HTTPException(status_code=401, detail="Invalid authentication token.") from exc
 
     user_id = str(claims["sub"])
-    role_raw = repo.get_role(user_id)
+    profile = repo.get_profile(user_id)
+    if profile is None:
+        raise HTTPException(status_code=403, detail="Profile not provisioned.")
+    role_raw = str(profile.get("role", "viewer"))
     role: UserRole = "commander" if role_raw == "commander" else "viewer"
     user = AuthenticatedUser(
         id=user_id,
@@ -124,7 +127,10 @@ def require_commander_or_simulator(
     if (
         settings.simulator_api_key
         and x_simulator_key
-        and hmac.compare_digest(x_simulator_key, settings.simulator_api_key)
+        and hmac.compare_digest(
+            x_simulator_key.encode("utf-8"),
+            settings.simulator_api_key.encode("utf-8"),
+        )
     ):
         sim_user = AuthenticatedUser(id=SIMULATOR_USER_ID, role="commander")
         request.state.user = sim_user

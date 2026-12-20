@@ -74,9 +74,14 @@ class Repository:
                 self.settings.supabase_service_role_key,
             )
         except Exception as exc:
+            if self.settings.app_env not in {"dev", "test"}:
+                raise RuntimeError(
+                    f"Supabase client initialization failed in {self.settings.app_env}: {exc}"
+                ) from exc
             logger.warning(
-                "Supabase client unavailable (%s); falling back to in-memory store.",
+                "Supabase client unavailable (%s) in %s; falling back to in-memory store.",
                 exc,
+                self.settings.app_env,
             )
             self.use_memory = True
             self._seed_memory_defaults()
@@ -161,19 +166,27 @@ class Repository:
 
     # --- Profiles ---
 
+    def get_profile(self, user_id: str) -> dict[str, Any] | None:
+        """Return profile row or None if not provisioned (A5)."""
+        if self.use_memory:
+            profile = self.profiles.get(user_id)
+            return dict(profile) if profile else None
+        resp = (
+            self._client.table("profiles")
+            .select("id,email,role")
+            .eq("id", user_id)
+            .limit(1)
+            .execute()
+        )
+        return dict(resp.data[0]) if resp.data else None
+
     def get_role(self, user_id: str) -> str:
         now = time.monotonic()
         cached = self._role_cache.get(user_id)
         if cached is not None and (now - cached[1]) < self._role_cache_ttl_s:
             return cached[0]
-        if self.use_memory:
-            profile = self.profiles.get(user_id)
-            role = str(profile.get("role", "viewer")) if profile else "viewer"
-        else:
-            resp = (
-                self._client.table("profiles").select("role").eq("id", user_id).limit(1).execute()
-            )
-            role = str(resp.data[0].get("role", "viewer")) if resp.data else "viewer"
+        profile = self.get_profile(user_id)
+        role = str(profile.get("role", "viewer")) if profile else "viewer"
         self._role_cache[user_id] = (role, now)
         return role
 
@@ -269,20 +282,82 @@ class Repository:
         return dict(resp.data[0]) if resp.data else None
 
     def upsert_incident(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Insert a new incident or update an existing one without resetting created_at (A6)."""
         now = _now_iso()
-        inc_id = payload.get("id") or str(uuid.uuid4())
-        row = {
-            **payload,
-            "id": inc_id,
-            "updated_at": now,
-            "created_at": payload.get("created_at") or now,
-        }
+        inc_id = payload.get("id")
         if self.use_memory:
             with self._lock:
-                self.incidents[inc_id] = dict(row)
-            return dict(row)
-        resp = self._client.table("incidents").upsert(row).execute()
+                if inc_id and inc_id in self.incidents:
+                    existing = self.incidents[inc_id]
+                    updated = {
+                        **existing,
+                        **{k: v for k, v in payload.items() if k != "created_at"},
+                        "id": inc_id,
+                        "updated_at": now,
+                    }
+                    self.incidents[inc_id] = dict(updated)
+                    return dict(updated)
+                new_id = str(inc_id or uuid.uuid4())
+                row = {
+                    **payload,
+                    "id": new_id,
+                    "created_at": payload.get("created_at") or now,
+                    "updated_at": now,
+                }
+                self.incidents[new_id] = dict(row)
+                return dict(row)
+        if inc_id:
+            update_payload = {k: v for k, v in payload.items() if k not in {"id", "created_at"}}
+            update_payload["updated_at"] = now
+            resp = self._client.table("incidents").update(update_payload).eq("id", inc_id).execute()
+            if resp.data:
+                return dict(resp.data[0])
+        new_id = str(inc_id or uuid.uuid4())
+        insert_row = {
+            **payload,
+            "id": new_id,
+            "created_at": payload.get("created_at") or now,
+            "updated_at": now,
+        }
+        resp = self._client.table("incidents").insert(insert_row).execute()
         return dict(resp.data[0])
+
+    def update_incident_reason(self, incident_id: str, reason: str) -> dict[str, Any] | None:
+        """Narrow update touching only verification_reason + updated_at (A2)."""
+        now = _now_iso()
+        if self.use_memory:
+            with self._lock:
+                inc = self.incidents.get(incident_id)
+                if inc is None:
+                    return None
+                inc["verification_reason"] = reason
+                inc["updated_at"] = now
+                return dict(inc)
+        resp = (
+            self._client.table("incidents")
+            .update({"verification_reason": reason, "updated_at": now})
+            .eq("id", incident_id)
+            .execute()
+        )
+        return dict(resp.data[0]) if resp.data else None
+
+    def update_incident_status(self, incident_id: str, status: str) -> dict[str, Any] | None:
+        """Update incident lifecycle status and set resolved_at when resolved (B4)."""
+        now = _now_iso()
+        patch: dict[str, Any] = {"status": status, "updated_at": now}
+        if status == "resolved":
+            patch["resolved_at"] = now
+        elif status == "open":
+            patch["resolved_at"] = None
+        if self.use_memory:
+            with self._lock:
+                inc = self.incidents.get(incident_id)
+                if inc is None:
+                    return None
+                inc.update(patch)
+                return dict(inc)
+        resp = self._client.table("incidents").update(patch).eq("id", incident_id).execute()
+        return dict(resp.data[0]) if resp.data else None
 
     # --- Sensors ---
 
@@ -451,10 +526,25 @@ class Repository:
         return dict(row)
 
     def list_approved_plans(self) -> list[dict[str, Any]]:
-        """Return all approved plans so new drafts can subtract reserved inventory (Fix 13)."""
+        """Return approved plans for currently OPEN incidents only (B4)."""
         if self.use_memory:
-            return [dict(p) for p in self.plans.values() if p.get("status") == "approved"]
-        resp = self._client.table("plans").select("*").eq("status", "approved").execute()
+            open_ids = {str(i["id"]) for i in self.incidents.values() if i.get("status") == "open"}
+            return [
+                dict(p)
+                for p in self.plans.values()
+                if p.get("status") == "approved" and str(p.get("incident_id")) in open_ids
+            ]
+        open_resp = self._client.table("incidents").select("id").eq("status", "open").execute()
+        open_ids = {str(r["id"]) for r in (open_resp.data or [])}
+        if not open_ids:
+            return []
+        resp = (
+            self._client.table("plans")
+            .select("*")
+            .eq("status", "approved")
+            .in_("incident_id", list(open_ids))
+            .execute()
+        )
         return [dict(r) for r in (resp.data or [])]
 
     def get_plan(self, plan_id: str) -> dict[str, Any] | None:
