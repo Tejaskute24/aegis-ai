@@ -133,12 +133,16 @@ select is(
 select has_function('public', 'match_doc_chunks', 'match_doc_chunks RPC exists');
 select has_function('public', 'create_plan_with_citations', 'create_plan_with_citations RPC exists');
 
--- 14. Test create_plan_with_citations atomic RPC
+-- 14. Test create_plan_with_citations atomic RPC (distinct incident to respect one-active-plan index)
+insert into public.incidents (id, hazard_type, status, verification, severity, triage_severity)
+values ('88888888-8888-8888-8888-888888888888', 'flood', 'open', 'verified', 4, 4)
+on conflict (id) do nothing;
+
 select is(
   (
     select status from public.create_plan_with_citations(
       jsonb_build_object(
-        'incident_id', '33333333-3333-3333-3333-333333333333',
+        'incident_id', '88888888-8888-8888-8888-888888888888',
         'status', 'pending',
         'plan', '{"summary":"rpc test","steps":[]}'::jsonb
       ),

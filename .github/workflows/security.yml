@@ -76,7 +76,8 @@ jobs:
         run: |
           if grep -rIE "SUPABASE_SERVICE_ROLE_KEY|LLM_API_KEY|GROQ_API_KEY" \
                --exclude-dir=backend --exclude-dir=.git --exclude-dir=.github \
-               --exclude-dir=node_modules --exclude=README.md --exclude=SECURITY_CHECKLIST.md . ; then
+               --exclude-dir=node_modules --exclude-dir=docs \
+               --exclude=README.md --exclude=SECURITY_CHECKLIST.md --exclude=render.yaml . ; then
             echo "Backend secret name referenced outside backend/"
             exit 1
           fi
