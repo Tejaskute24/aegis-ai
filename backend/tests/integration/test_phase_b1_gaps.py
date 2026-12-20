@@ -24,6 +24,26 @@ from app.services.whisper import WhisperService
 from tests.conftest import COMMANDER_ID, make_jwt
 
 
+def test_ws_single_use_ticket_flow(
+    client: TestClient,
+    commander_headers: dict[str, str],
+) -> None:
+    ticket_resp = client.post("/ws/ticket", headers=commander_headers)
+    assert ticket_resp.status_code == 200
+    ticket = ticket_resp.json()["data"]["ticket"]
+    assert ticket_resp.json()["data"]["expires_in"] == 30
+
+    # First connection consumes ticket and succeeds
+    with client.websocket_connect(f"/ws/live?ticket={ticket}"):
+        pass
+
+    # Reusing the same ticket must fail with 4401
+    with pytest.raises(WebSocketDisconnect) as exc_reuse:
+        with client.websocket_connect(f"/ws/live?ticket={ticket}"):
+            pass
+    assert exc_reuse.value.code == 4401
+
+
 def test_ws_auth_caps_oversize_and_rate_limit(client: TestClient) -> None:
     # Missing token -> close 4401
     with pytest.raises(WebSocketDisconnect) as exc_miss:

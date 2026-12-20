@@ -238,14 +238,24 @@ def test_plan_edit_reject_and_force_generate(
         ).status_code
         == 400
     )
-    # Missing incident -> 404
-    assert client.get("/incidents/does-not-exist", headers=commander_headers).status_code == 404
-    # Missing plan -> 404
+    # Missing incident -> 404; non-UUID path ID -> 422
+    missing_id = "00000000-0000-0000-0000-000000009999"
+    assert client.get(f"/incidents/{missing_id}", headers=commander_headers).status_code == 404
+    assert client.get("/incidents/does-not-exist", headers=commander_headers).status_code == 422
+    # Missing plan -> 404; non-UUID path ID -> 422
+    assert (
+        client.patch(
+            f"/plans/{missing_id}",
+            headers=commander_headers,
+            json={"action": "approve"},
+        ).status_code
+        == 404
+    )
     assert (
         client.patch(
             "/plans/does-not-exist",
             headers=commander_headers,
             json={"action": "approve"},
         ).status_code
-        == 404
+        == 422
     )

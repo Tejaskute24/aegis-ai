@@ -156,8 +156,8 @@ def test_fix6_rate_limit_uses_route_template(
 ) -> None:
     limiter.reset()
     statuses = [
-        client.get(f"/incidents/fake-id-{i}", headers=viewer_headers).status_code
-        for i in range(101)
+        client.get(f"/incidents/{uuid.uuid4()}", headers=viewer_headers).status_code
+        for _ in range(101)
     ]
     assert 429 in statuses
 

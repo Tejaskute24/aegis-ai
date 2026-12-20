@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
@@ -20,13 +21,14 @@ router = APIRouter(prefix="/plans", tags=["plans"])
 @router.patch("/{plan_id}")
 async def patch_plan(
     request: Request,
-    plan_id: str,
+    plan_id: UUID,
     body: PlanPatchIn,
     user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=30)
     repo = request.app.state.repo
-    existing = repo.get_plan(plan_id)
+    pid = str(plan_id)
+    existing = repo.get_plan(pid)
     if existing is None:
         raise HTTPException(status_code=404, detail="Plan not found.")
 
@@ -62,7 +64,7 @@ async def patch_plan(
                 ) from exc
 
             # Re-run grounding guardrails against stored citation chunks & current inventory
-            stored_cits = repo.get_plan_citations(plan_id)
+            stored_cits = repo.get_plan_citations(pid)
             chunk_map = {
                 str(c["chunk_id"]): {
                     "id": str(c["chunk_id"]),
@@ -87,7 +89,7 @@ async def patch_plan(
             # Subtract quantities reserved by other approved plans on open incidents (B4)
             approved_plans = await run_in_threadpool(repo.list_approved_plans)
             for approved_plan in approved_plans:
-                if str(approved_plan.get("id")) == plan_id:
+                if str(approved_plan.get("id")) == pid:
                     continue
                 for step in (approved_plan.get("plan") or {}).get("steps", []):
                     for res in step.get("resources", []):
@@ -129,13 +131,13 @@ async def patch_plan(
             "note": body.note if body.note is not None else existing.get("note"),
         }
 
-    updated = repo.update_plan(plan_id, patch)
+    updated = repo.update_plan(pid, patch)
     # Decision C3: explicitly record commander actor from verified JWT
     repo.write_audit(
         actor=user.id,
         action=f"plan.{body.action}",
         entity_type="plans",
-        entity_id=plan_id,
+        entity_id=pid,
         before_state=existing,
         after_state=updated,
     )

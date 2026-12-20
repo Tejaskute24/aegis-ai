@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -25,25 +26,26 @@ async def list_resources(
 @router.patch("/{resource_id}")
 async def update_resource(
     request: Request,
-    resource_id: str,
+    resource_id: UUID,
     body: ResourcePatchIn,
     user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=100)
     repo = request.app.state.repo
-    existing = repo.get_resource(resource_id)
+    rid = str(resource_id)
+    existing = repo.get_resource(rid)
     if existing is None:
         raise HTTPException(status_code=404, detail="Resource not found.")
 
     patch: dict[str, Any] = {"quantity": body.quantity}
     if body.location_name is not None:
         patch["location_name"] = body.location_name
-    updated = repo.update_resource(resource_id, patch)
+    updated = repo.update_resource(rid, patch)
     repo.write_audit(
         actor=user.id,
         action="resource.update",
         entity_type="resources",
-        entity_id=resource_id,
+        entity_id=rid,
         before_state=existing,
         after_state=updated,
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -31,22 +32,23 @@ async def list_incidents(
 @router.patch("/{incident_id}")
 async def update_incident_status(
     request: Request,
-    incident_id: str,
+    incident_id: UUID,
     body: IncidentPatchIn,
     user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=30)
     repo = request.app.state.repo
-    existing = await run_in_threadpool(repo.get_incident, incident_id)
+    iid = str(incident_id)
+    existing = await run_in_threadpool(repo.get_incident, iid)
     if existing is None:
         raise HTTPException(status_code=404, detail="Incident not found.")
-    updated = await run_in_threadpool(repo.update_incident_status, incident_id, body.status)
+    updated = await run_in_threadpool(repo.update_incident_status, iid, body.status)
     await run_in_threadpool(
         repo.write_audit,
         user.id,
         "incident.status",
         "incidents",
-        incident_id,
+        iid,
         existing,
         updated,
     )
@@ -58,16 +60,17 @@ async def update_incident_status(
 @router.get("/{incident_id}")
 async def get_incident(
     request: Request,
-    incident_id: str,
+    incident_id: UUID,
     _user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=100)
     repo = request.app.state.repo
-    incident = repo.get_incident(incident_id)
+    iid = str(incident_id)
+    incident = repo.get_incident(iid)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found.")
-    events = repo.list_events_for_incident(incident_id)
-    plan = repo.get_latest_plan_for_incident(incident_id)
+    events = repo.list_events_for_incident(iid)
+    plan = repo.get_latest_plan_for_incident(iid)
     citations = repo.get_plan_citations(str(plan["id"])) if plan else []
     return {
         "ok": True,
@@ -83,12 +86,13 @@ async def get_incident(
 @router.post("/{incident_id}/plan")
 async def generate_incident_plan(
     request: Request,
-    incident_id: str,
+    incident_id: UUID,
     user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=5)
     repo = request.app.state.repo
-    incident = repo.get_incident(incident_id)
+    iid = str(incident_id)
+    incident = repo.get_incident(iid)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found.")
     plan = await request.app.state.planner.draft_plan(incident, created_by=user.id)
