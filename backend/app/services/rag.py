@@ -7,6 +7,8 @@ import math
 import re
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
+
 from app.config import Settings
 from app.db.repo import Repository
 from app.schemas.models import CitationOut, RagAnswerOut, StrictModel
@@ -37,6 +39,13 @@ def hash_embed(text: str, dim: int = 768) -> list[float]:
     return vec
 
 
+def embedding_label(settings: Settings) -> tuple[str, str]:
+    """(embedding_model, embedding_kind) describing how embeddings are produced."""
+    if not settings.demo_mode and settings.embedding_api_url:
+        return settings.embedding_model, "live"
+    return "hash-local", "hash"
+
+
 class RagService:
     """Retrieve-then-answer service with hard threshold refusal and citation checks."""
 
@@ -61,7 +70,7 @@ class RagService:
     async def aretrieve(self, query: str, k: int = 6) -> tuple[list[dict[str, Any]], float]:
         """Async retrieve using live embeddings when configured, else hash_embed."""
         emb = await self.embed_query(query)
-        chunks = self.repo.match_doc_chunks(emb, match_count=k)
+        chunks = await run_in_threadpool(self.repo.match_doc_chunks, emb, match_count=k)
         best = max((float(c.get("similarity", 0.0)) for c in chunks), default=0.0)
         return chunks, best
 
@@ -92,7 +101,7 @@ class RagService:
         """Answer using ONLY retrieved protocol chunks; refuse below threshold."""
         chunks, best_sim = await self.aretrieve(query, k=k)
         if not chunks or best_sim < self.settings.rag_min_similarity:
-            return self._refuse(query, best_sim, incident_id=incident_id)
+            return await run_in_threadpool(self._refuse, query, best_sim, incident_id)
 
         chunk_map = {str(c["id"]): c for c in chunks}
         formatted_chunks = "\n".join(
@@ -121,7 +130,7 @@ class RagService:
         # Hard guardrail: only keep citation IDs present in the retrieved chunk set
         valid_ids = [cid for cid in llm_out.citation_ids if cid in chunk_map]
         if not valid_ids:
-            return self._refuse(query, best_sim, incident_id=incident_id)
+            return await run_in_threadpool(self._refuse, query, best_sim, incident_id)
 
         citations = [
             CitationOut(

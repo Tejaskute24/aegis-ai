@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
+
 from app.config import Settings
 from app.db.repo import Repository
 from app.prompts import load_prompt
@@ -108,12 +110,14 @@ class PlannerAgent:
         unverified_flag = incident.get("verification") != "verified"
 
         if not chunks or best_sim < self.settings.rag_min_similarity:
-            self.repo.insert_protocol_gap(
+            await run_in_threadpool(
+                self.repo.insert_protocol_gap,
                 query=query,
                 best_similarity=best_sim,
                 incident_id=str(incident["id"]),
             )
-            return self.repo.insert_plan(
+            return await run_in_threadpool(
+                self.repo.insert_plan,
                 payload={
                     "incident_id": str(incident["id"]),
                     "status": "no_protocol_found",
@@ -127,14 +131,14 @@ class PlannerAgent:
             )
 
         chunk_map = {str(c["id"]): c for c in chunks}
-        resources = self.repo.list_resources()
+        resources = await run_in_threadpool(self.repo.list_resources)
         inventory_by_type: dict[str, int] = {}
         for r in resources:
             rtype = str(r["type"])
             inventory_by_type[rtype] = inventory_by_type.get(rtype, 0) + int(r.get("quantity", 0))
 
         # Fix 13: subtract quantities reserved by already-approved plans
-        for approved_plan in self.repo.list_approved_plans():
+        for approved_plan in await run_in_threadpool(self.repo.list_approved_plans):
             for step in (approved_plan.get("plan") or {}).get("steps", []):
                 for res in step.get("resources", []):
                     rtype = str(res.get("type", ""))
@@ -198,7 +202,8 @@ class PlannerAgent:
         )
 
         status = "pending" if plan_json["steps"] else "no_protocol_found"
-        return self.repo.insert_plan(
+        return await run_in_threadpool(
+            self.repo.insert_plan,
             payload={
                 "incident_id": str(incident["id"]),
                 "status": status,

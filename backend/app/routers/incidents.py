@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from app.agents.triage import sort_incidents_for_triage
+from app.db.repo import ActivePlanExistsError
 from app.deps import get_current_user, require_commander
 from app.schemas.models import AuthenticatedUser, IncidentPatchIn
 from app.security.limits import enforce_rate_limit
@@ -66,12 +67,12 @@ async def get_incident(
     enforce_rate_limit(request, max_per_minute=100)
     repo = request.app.state.repo
     iid = str(incident_id)
-    incident = repo.get_incident(iid)
+    incident = await run_in_threadpool(repo.get_incident, iid)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found.")
-    events = repo.list_events_for_incident(iid)
-    plan = repo.get_latest_plan_for_incident(iid)
-    citations = repo.get_plan_citations(str(plan["id"])) if plan else []
+    events = await run_in_threadpool(repo.list_events_for_incident, iid)
+    plan = await run_in_threadpool(repo.get_latest_plan_for_incident, iid)
+    citations = await run_in_threadpool(repo.get_plan_citations, str(plan["id"])) if plan else []
     return {
         "ok": True,
         "data": {
@@ -92,10 +93,16 @@ async def generate_incident_plan(
     enforce_rate_limit(request, max_per_minute=5)
     repo = request.app.state.repo
     iid = str(incident_id)
-    incident = repo.get_incident(iid)
+    incident = await run_in_threadpool(repo.get_incident, iid)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found.")
-    plan = await request.app.state.planner.draft_plan(incident, created_by=user.id)
-    citations = repo.get_plan_citations(str(plan["id"]))
+    conflict = "A pending or edited plan already exists for this incident."
+    if await run_in_threadpool(repo.has_active_plan, iid):
+        raise HTTPException(status_code=409, detail=conflict)
+    try:
+        plan = await request.app.state.planner.draft_plan(incident, created_by=user.id)
+    except ActivePlanExistsError as exc:
+        raise HTTPException(status_code=409, detail=conflict) from exc
+    citations = await run_in_threadpool(repo.get_plan_citations, str(plan["id"]))
     await request.app.state.realtime.broadcast("plan.updated", plan)
     return {"ok": True, "data": {"plan": plan, "citations": citations}}

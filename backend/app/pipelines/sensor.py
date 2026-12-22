@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from typing import Any
 
@@ -13,6 +14,14 @@ CRITICAL_THRESHOLDS: dict[str, float] = {
     "water_level": 3.0,  # meters
     "gas": 50.0,  # ppm
     "vibration": 7.0,  # mm/s
+}
+
+# Floor for the rolling standard deviation, so a flat baseline cannot hide a spike.
+# A spike is z >= 3, i.e. a rise of at least three times these values.
+MIN_STD: dict[str, float] = {
+    "water_level": 0.1,  # meters
+    "gas": 2.0,  # ppm
+    "vibration": 0.5,  # mm/s
 }
 
 CLAMP_RANGES: dict[str, tuple[float, float]] = {
@@ -35,24 +44,30 @@ class SensorPipeline:
         self.repo = repo
         self.debounce_seconds = debounce_seconds
         self._last_alert_ts: dict[str, float] = {}
+        # process() runs in a threadpool; serialize it so the debounce stays atomic
+        self._lock = threading.Lock()
 
-    def _compute_z_score(self, history_values: list[float], value: float) -> float | None:
+    def _compute_z_score(
+        self, history_values: list[float], value: float, min_std: float
+    ) -> float | None:
         if len(history_values) < 5:
             return None
         mean = sum(history_values) / len(history_values)
         variance = sum((x - mean) ** 2 for x in history_values) / len(history_values)
-        std = math.sqrt(variance)
-        if std == 0.0:
-            return 0.0
+        std = max(math.sqrt(variance), min_std)
         return (value - mean) / std
 
     def process(self, reading: SensorReadingIn, created_by: str) -> dict[str, Any]:
+        with self._lock:
+            return self._process(reading, created_by)
+
+    def _process(self, reading: SensorReadingIn, created_by: str) -> dict[str, Any]:
         low, high = CLAMP_RANGES[reading.sensor_type]
         clamped_value = max(low, min(high, reading.value))
 
         recent = self.repo.get_recent_sensor_readings(reading.sensor_id, limit=30)
         history_values = [float(r["value"]) for r in recent]
-        z_score = self._compute_z_score(history_values, clamped_value)
+        z_score = self._compute_z_score(history_values, clamped_value, MIN_STD[reading.sensor_type])
 
         threshold = CRITICAL_THRESHOLDS[reading.sensor_type]
         is_critical = clamped_value >= threshold

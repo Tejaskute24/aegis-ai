@@ -8,7 +8,16 @@ from collections import deque
 from typing import Any
 
 import jwt
-from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from starlette.concurrency import run_in_threadpool
 
 from app.deps import get_current_user, verify_jwt_token
 from app.schemas.models import AuthenticatedUser
@@ -36,6 +45,8 @@ async def issue_ws_ticket(
 ) -> dict[str, Any]:
     """Issue a short-lived (30s) single-use WebSocket ticket so JWTs stay out of URLs."""
     enforce_rate_limit(request, max_per_minute=30)
+    if not request.app.state.settings.ws_enabled:
+        raise HTTPException(status_code=503, detail="Live updates are disabled.")
     now = time.time()
     _prune_tickets(now)
     ticket = secrets.token_urlsafe(32)
@@ -53,6 +64,10 @@ async def ws_live(
     repo = websocket.app.state.repo
     user_id: str | None = None
     exp: int | None = None
+
+    if not settings.ws_enabled:
+        await websocket.close(code=1013, reason="Live updates are disabled")
+        return
 
     if ticket:
         now = time.time()
@@ -74,7 +89,7 @@ async def ws_live(
         await websocket.close(code=4401, reason="Missing token")
         return
 
-    profile = repo.get_profile(user_id)
+    profile = await run_in_threadpool(repo.get_profile, user_id)
     if profile is None or profile.get("role") not in {"viewer", "commander"}:
         await websocket.close(code=4403, reason="Profile not provisioned")
         return

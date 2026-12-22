@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.agents.orchestrator import Orchestrator
 from app.agents.planner import PlannerAgent
@@ -73,11 +74,11 @@ def create_app(
         if cfg.demo_mode:
             logger.warning("DEMO_MODE is ENABLED — external providers are mocked/cached.")
         # Decision C7: mark stale running jobs failed on boot
-        stale_count = repo.mark_stale_jobs_failed()
+        stale_count = await run_in_threadpool(repo.mark_stale_jobs_failed)
         if stale_count:
             logger.info("Marked %d stale running job(s) as failed on startup.", stale_count)
         # Decision C10: assert embedding dimension matches DB column
-        db_dim = repo.get_embedding_dim()
+        db_dim = await run_in_threadpool(repo.get_embedding_dim)
         if db_dim != cfg.embedding_dim:
             raise RuntimeError(f"EMBEDDING_DIM mismatch: config={cfg.embedding_dim}, db={db_dim}")
         yield
@@ -179,7 +180,9 @@ def create_app(
 
         if cfg.app_env in {"staging", "production"}:
             auth = request.headers.get("authorization")
-            user = get_current_user(request, authorization=auth, settings=cfg, repo=repo)
+            user = await run_in_threadpool(
+                get_current_user, request, authorization=auth, settings=cfg, repo=repo
+            )
             if user.role != "commander":
                 raise HTTPException(status_code=403, detail="Commander role required.")
         return PlainTextResponse(
@@ -190,7 +193,7 @@ def create_app(
     @app.get("/ready", tags=["health"], response_model=None)
     async def ready(request: Request) -> dict[str, Any] | JSONResponse:
         enforce_rate_limit(request, max_per_minute=100)
-        db_ok = repo.ping()
+        db_ok = await run_in_threadpool(repo.ping)
         if not db_ok:
             return JSONResponse(
                 status_code=503,

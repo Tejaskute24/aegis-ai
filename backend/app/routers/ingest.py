@@ -15,6 +15,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
+from starlette.concurrency import run_in_threadpool
 
 from app.deps import require_commander, require_commander_or_simulator
 from app.schemas.models import AuthenticatedUser, SensorReadingIn
@@ -22,7 +23,18 @@ from app.security.limits import enforce_rate_limit
 from app.security.uploads import VIDEO_EXTENSIONS, UploadValidationError, validate_upload
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/ingest", tags=["ingest"])
+
+
+def _require_ingest_enabled(request: Request) -> None:
+    if not request.app.state.settings.ingest_enabled:
+        raise HTTPException(status_code=503, detail="Ingestion is disabled.")
+
+
+router = APIRouter(
+    prefix="/ingest",
+    tags=["ingest"],
+    dependencies=[Depends(_require_ingest_enabled)],
+)
 
 _READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 
@@ -81,7 +93,7 @@ async def _run_video_job(
     user_id: str,
 ) -> None:
     repo = app.state.repo
-    repo.update_job(job_id, {"status": "running"})
+    await run_in_threadpool(repo.update_job, job_id, {"status": "running"})
     try:
         vid_out = await app.state.video_pipeline.process(
             original_filename=original_filename,
@@ -91,7 +103,8 @@ async def _run_video_job(
             created_by=user_id,
         )
         orch_out = await app.state.orchestrator.process_event(vid_out["event"])
-        repo.update_job(
+        await run_in_threadpool(
+            repo.update_job,
             job_id,
             {
                 "status": "done",
@@ -104,7 +117,8 @@ async def _run_video_job(
         )
     except Exception:
         logger.exception("Video job %s failed", job_id)
-        repo.update_job(
+        await run_in_threadpool(
+            repo.update_job,
             job_id,
             {"status": "failed", "error": "Video processing failed. Please try again."},
         )
@@ -132,7 +146,9 @@ async def ingest_video(
     except UploadValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    job = request.app.state.repo.create_job(kind="video_ingest", created_by=user.id)
+    job = await run_in_threadpool(
+        request.app.state.repo.create_job, kind="video_ingest", created_by=user.id
+    )
     background_tasks.add_task(
         _run_video_job,
         request.app,
@@ -153,7 +169,9 @@ async def ingest_sensor(
     user: AuthenticatedUser = Depends(require_commander_or_simulator),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=100)
-    out = request.app.state.sensor_pipeline.process(reading, created_by=user.id)
+    out = await run_in_threadpool(
+        request.app.state.sensor_pipeline.process, reading, created_by=user.id
+    )
     await request.app.state.realtime.broadcast(
         "sensor.reading",
         out["reading"],

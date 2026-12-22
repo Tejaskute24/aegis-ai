@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
@@ -10,11 +11,13 @@ from starlette.concurrency import run_in_threadpool
 from app.agents.planner import PlannerAgent
 from app.agents.verifier import VerifierAgent
 from app.config import Settings
-from app.db.repo import Repository
+from app.db.repo import ActivePlanExistsError, Repository
 from app.services.fusion import find_matching_incident
 from app.services.realtime import ConnectionManager
 from app.services.severity import compute_severity, compute_triage_severity
 from app.services.verification import compute_verification
+
+logger = logging.getLogger(__name__)
 
 
 class Orchestrator:
@@ -133,7 +136,13 @@ class Orchestrator:
             and verification == "verified"
             and await run_in_threadpool(self.repo.get_latest_plan_for_incident, incident_id) is None
         ):
-            auto_plan = await self.planner.draft_plan(incident, created_by=event.get("created_by"))
-            await self.realtime.broadcast("plan.updated", auto_plan)
+            try:
+                auto_plan = await self.planner.draft_plan(
+                    incident, created_by=event.get("created_by")
+                )
+            except ActivePlanExistsError:
+                logger.info("Plan for incident %s was drafted concurrently.", incident_id)
+            else:
+                await self.realtime.broadcast("plan.updated", auto_plan)
 
         return {"incident": incident, "auto_plan": auto_plan}

@@ -34,6 +34,17 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     return max(0.0, min(1.0, dot / (norm_a * norm_b)))
 
 
+class InsufficientInventoryError(Exception):
+    """Approving the plan would reserve more than the available inventory."""
+
+
+class ActivePlanExistsError(Exception):
+    """The incident already has a pending or edited plan."""
+
+
+ACTIVE_PLAN_STATUSES = ("pending", "edited")
+
+
 class Repository:
     """Data access layer wrapping Supabase service-role client or in-memory store."""
 
@@ -142,7 +153,7 @@ class Repository:
         if self.use_memory:
             count = 0
             with self._lock:
-                for job in self.jobs.values():
+                for job in list(self.jobs.values()):
                     if job["status"] == "running":
                         job["status"] = "failed"
                         job["error"] = "Worker restarted while job was running."
@@ -218,7 +229,7 @@ class Repository:
 
     def find_event_by_hash(self, file_hash: str) -> dict[str, Any] | None:
         if self.use_memory:
-            for ev in self.events.values():
+            for ev in list(self.events.values()):
                 if ev.get("file_hash") == file_hash:
                     return dict(ev)
             return None
@@ -250,7 +261,9 @@ class Repository:
 
     def list_events_for_incident(self, incident_id: str) -> list[dict[str, Any]]:
         if self.use_memory:
-            return [dict(e) for e in self.events.values() if e.get("incident_id") == incident_id]
+            return [
+                dict(e) for e in list(self.events.values()) if e.get("incident_id") == incident_id
+            ]
         resp = (
             self._client.table("events")
             .select("*")
@@ -264,13 +277,13 @@ class Repository:
 
     def list_open_incidents(self) -> list[dict[str, Any]]:
         if self.use_memory:
-            return [dict(i) for i in self.incidents.values() if i.get("status") == "open"]
+            return [dict(i) for i in list(self.incidents.values()) if i.get("status") == "open"]
         resp = self._client.table("incidents").select("*").eq("status", "open").execute()
         return [dict(r) for r in (resp.data or [])]
 
     def list_incidents(self) -> list[dict[str, Any]]:
         if self.use_memory:
-            return [dict(i) for i in self.incidents.values()]
+            return [dict(i) for i in list(self.incidents.values())]
         resp = self._client.table("incidents").select("*").execute()
         return [dict(r) for r in (resp.data or [])]
 
@@ -392,7 +405,7 @@ class Repository:
 
     def list_resources(self) -> list[dict[str, Any]]:
         if self.use_memory:
-            return [dict(r) for r in self.resources.values()]
+            return [dict(r) for r in list(self.resources.values())]
         resp = self._client.table("resources").select("*").order("name").execute()
         return [dict(r) for r in (resp.data or [])]
 
@@ -420,6 +433,8 @@ class Repository:
         page: int,
         text: str,
         embedding: list[float],
+        embedding_model: str = "hash-local",
+        embedding_kind: str = "hash",
     ) -> dict[str, Any]:
         if len(embedding) != self.settings.embedding_dim:
             raise ValueError(
@@ -432,6 +447,8 @@ class Repository:
             "page": page,
             "text": text,
             "embedding": embedding,
+            "embedding_model": embedding_model,
+            "embedding_kind": embedding_kind,
             "created_at": _now_iso(),
         }
         if self.use_memory:
@@ -448,7 +465,7 @@ class Repository:
     ) -> list[dict[str, Any]]:
         if self.use_memory:
             scored = []
-            for chunk in self.doc_chunks.values():
+            for chunk in list(self.doc_chunks.values()):
                 sim = _cosine_similarity(query_embedding, chunk["embedding"])
                 scored.append(
                     {
@@ -509,6 +526,11 @@ class Repository:
         }
         if self.use_memory:
             with self._lock:
+                # Mirrors the uq_plans_one_active_per_incident partial unique index
+                if row.get("status") in ACTIVE_PLAN_STATUSES and self._has_active_plan_memory(
+                    str(row.get("incident_id"))
+                ):
+                    raise ActivePlanExistsError("An active plan already exists for this incident.")
                 self.plans[plan_id] = dict(row)
                 for cit in citations:
                     self.plan_citations.append(
@@ -520,23 +542,52 @@ class Repository:
                         }
                     )
             return dict(row)
-        resp = self._client.rpc(
-            "create_plan_with_citations",
-            {"p_plan": row, "p_citations": citations},
-        ).execute()
+        try:
+            resp = self._client.rpc(
+                "create_plan_with_citations",
+                {"p_plan": row, "p_citations": citations},
+            ).execute()
+        except Exception as exc:
+            if "uq_plans_one_active_per_incident" in str(exc):
+                raise ActivePlanExistsError(
+                    "An active plan already exists for this incident."
+                ) from exc
+            raise
         if isinstance(resp.data, dict):
             return dict(resp.data)
         if isinstance(resp.data, list) and resp.data:
             return dict(resp.data[0])
         return dict(row)
 
+    def _has_active_plan_memory(self, incident_id: str) -> bool:
+        return any(
+            str(p.get("incident_id")) == incident_id and p.get("status") in ACTIVE_PLAN_STATUSES
+            for p in list(self.plans.values())
+        )
+
+    def has_active_plan(self, incident_id: str) -> bool:
+        """True if the incident has a pending or edited plan."""
+        if self.use_memory:
+            return self._has_active_plan_memory(incident_id)
+        resp = (
+            self._client.table("plans")
+            .select("id")
+            .eq("incident_id", incident_id)
+            .in_("status", list(ACTIVE_PLAN_STATUSES))
+            .limit(1)
+            .execute()
+        )
+        return bool(resp.data)
+
     def list_approved_plans(self) -> list[dict[str, Any]]:
         """Return approved plans for currently OPEN incidents only (B4)."""
         if self.use_memory:
-            open_ids = {str(i["id"]) for i in self.incidents.values() if i.get("status") == "open"}
+            open_ids = {
+                str(i["id"]) for i in list(self.incidents.values()) if i.get("status") == "open"
+            }
             return [
                 dict(p)
-                for p in self.plans.values()
+                for p in list(self.plans.values())
                 if p.get("status") == "approved" and str(p.get("incident_id")) in open_ids
             ]
         open_resp = self._client.table("incidents").select("id").eq("status", "open").execute()
@@ -561,7 +612,7 @@ class Repository:
 
     def get_latest_plan_for_incident(self, incident_id: str) -> dict[str, Any] | None:
         if self.use_memory:
-            matches = [p for p in self.plans.values() if p["incident_id"] == incident_id]
+            matches = [p for p in list(self.plans.values()) if p["incident_id"] == incident_id]
             if not matches:
                 return None
             matches.sort(key=lambda p: p["created_at"], reverse=True)
@@ -646,6 +697,105 @@ class Repository:
             return dict(resp.data[0])
         return None
 
+    def approve_plan(
+        self,
+        plan_id: str,
+        actor: str,
+        note: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically check inventory, approve the plan and audit it.
+
+        Returns None on status conflict; raises InsufficientInventoryError.
+        """
+        if self.use_memory:
+            with self._lock:
+                return self._approve_plan_locked(plan_id, actor, note)
+        try:
+            resp = self._client.rpc(
+                "approve_plan",
+                {"p_plan_id": plan_id, "p_actor": actor, "p_note": note},
+            ).execute()
+        except Exception as exc:
+            message = str(getattr(exc, "message", None) or exc)
+            if "Insufficient inventory" in str(exc):
+                raise InsufficientInventoryError(message) from exc
+            if "P0001" in str(exc):
+                return None
+            raise
+        if isinstance(resp.data, dict):
+            return dict(resp.data)
+        if isinstance(resp.data, list) and resp.data:
+            return dict(resp.data[0])
+        return None
+
+    def _approve_plan_locked(
+        self,
+        plan_id: str,
+        actor: str,
+        note: str | None,
+    ) -> dict[str, Any] | None:
+        existing = self.plans.get(plan_id)
+        if existing is None or existing.get("status") not in {"pending", "edited"}:
+            return None
+
+        def requested(plan: dict[str, Any]) -> dict[str, int]:
+            totals: dict[str, int] = {}
+            for step in (plan.get("plan") or {}).get("steps", []):
+                for res in step.get("resources", []):
+                    rtype = str(res.get("type"))
+                    totals[rtype] = totals.get(rtype, 0) + int(res.get("quantity", 0))
+            return totals
+
+        open_ids = {str(i["id"]) for i in list(self.incidents.values()) if i["status"] == "open"}
+        reserved: dict[str, int] = {}
+        for other in list(self.plans.values()):
+            if (
+                other["id"] != plan_id
+                and other.get("status") == "approved"
+                and str(other.get("incident_id")) in open_ids
+            ):
+                for rtype, qty in requested(other).items():
+                    reserved[rtype] = reserved.get(rtype, 0) + qty
+
+        for rtype, qty in requested(existing).items():
+            total = sum(
+                int(r.get("quantity", 0))
+                for r in list(self.resources.values())
+                if r["type"] == rtype
+            )
+            available = max(0, total - reserved.get(rtype, 0))
+            if qty > available:
+                raise InsufficientInventoryError(
+                    f"Insufficient inventory for {rtype}: requested {qty}, available {available}"
+                )
+
+        now = _now_iso()
+        before = dict(existing)
+        existing.update(
+            {
+                "status": "approved",
+                "approved": True,
+                "approved_by": actor,
+                "approved_at": now,
+                "note": note if note is not None else existing.get("note"),
+                "updated_at": now,
+            }
+        )
+        after = dict(existing)
+        self.audit_log.append(
+            {
+                "id": str(uuid.uuid4()),
+                "actor": actor,
+                "action": "plan.approve",
+                "entity_type": "plans",
+                "entity_id": plan_id,
+                "before_state": before,
+                "after_state": after,
+                "created_at": now,
+            }
+        )
+        return after
+
     # --- Model Logs & Audit ---
 
     def insert_model_log(self, payload: dict[str, Any]) -> None:
@@ -684,7 +834,7 @@ class Repository:
 
     def list_audit_log(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
         if self.use_memory:
-            ordered = sorted(self.audit_log, key=lambda r: r["created_at"], reverse=True)
+            ordered = sorted(list(self.audit_log), key=lambda r: r["created_at"], reverse=True)
             return [dict(r) for r in ordered[offset : offset + limit]]
         resp = (
             self._client.table("audit_log")
