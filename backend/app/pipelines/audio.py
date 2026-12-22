@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
+
 from app.config import Settings
 from app.db.repo import Repository
 from app.prompts import load_prompt
@@ -48,7 +50,7 @@ class AudioPipeline:
         file_hash = hashlib.sha256(content).hexdigest()
 
         # File-hash cache prevents reprocessing identical uploads
-        cached = self.repo.find_event_by_hash(file_hash)
+        cached = await run_in_threadpool(self.repo.find_event_by_hash, file_hash)
         if cached is not None:
             return {
                 "event": cached,
@@ -56,7 +58,8 @@ class AudioPipeline:
                 "cached": True,
             }
 
-        storage_path = self.repo.upload_media(
+        storage_path = await run_in_threadpool(
+            self.repo.upload_media,
             bucket="audio-uploads",
             filename=validated.safe_filename,
             content=content,
@@ -101,7 +104,8 @@ class AudioPipeline:
         coords = await self.geocoder.geocode(extracted.location_text)
         lat, lng = coords if coords is not None else (None, None)
 
-        event = self.repo.insert_event(
+        event = await run_in_threadpool(
+            self.repo.insert_event,
             {
                 "source": "audio",
                 "hazard_type": extracted.hazard_type,
@@ -121,7 +125,7 @@ class AudioPipeline:
                     "urgency_cue": extracted.urgency_cue,
                     "transcript": raw_text[:1000] if self.settings.app_env != "production" else "",
                 },
-            }
+            },
         )
         return {
             "event": event,

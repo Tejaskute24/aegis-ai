@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings
 from app.db.repo import Repository
@@ -101,7 +102,8 @@ class LLMService:
                 raw_obj = await self._invoke_provider(system, prompt_user, images=images)
                 validated = schema.model_validate(raw_obj)
                 latency_ms = round((time.monotonic() - start) * 1000.0, 2)
-                self.repo.insert_model_log(
+                await run_in_threadpool(
+                    self.repo.insert_model_log,
                     {
                         "model": self.settings.llm_model,
                         "input_hash": input_hash,
@@ -109,13 +111,14 @@ class LLMService:
                         "output_json": validated.model_dump(mode="json"),
                         "fallback_used": False,
                         "error": None,
-                    }
+                    },
                 )
                 return validated, False
             except ValidationError as exc:
                 last_error = f"ValidationError: {exc.errors()[:3]}"
                 latency_ms = round((time.monotonic() - start) * 1000.0, 2)
-                self.repo.insert_model_log(
+                await run_in_threadpool(
+                    self.repo.insert_model_log,
                     {
                         "model": self.settings.llm_model,
                         "input_hash": input_hash,
@@ -123,7 +126,7 @@ class LLMService:
                         "output_json": None,
                         "fallback_used": attempt == max_retries,
                         "error": last_error,
-                    }
+                    },
                 )
                 prompt_user = (
                     f"{user}\n\nYour previous JSON failed schema validation: {last_error}. "
@@ -132,7 +135,8 @@ class LLMService:
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
                 latency_ms = round((time.monotonic() - start) * 1000.0, 2)
-                self.repo.insert_model_log(
+                await run_in_threadpool(
+                    self.repo.insert_model_log,
                     {
                         "model": self.settings.llm_model,
                         "input_hash": input_hash,
@@ -140,7 +144,7 @@ class LLMService:
                         "output_json": None,
                         "fallback_used": attempt == max_retries,
                         "error": last_error,
-                    }
+                    },
                 )
                 if attempt >= max_retries:
                     break
@@ -190,7 +194,8 @@ class LLMService:
                         f"Embedding dim {len(vec)} != configured {self.settings.embedding_dim}"
                     )
             latency_ms = round((time.monotonic() - start) * 1000.0, 2)
-            self.repo.insert_model_log(
+            await run_in_threadpool(
+                self.repo.insert_model_log,
                 {
                     "model": self.settings.embedding_model,
                     "input_hash": input_hash,
@@ -198,12 +203,13 @@ class LLMService:
                     "output_json": {"count": len(vectors), "dim": self.settings.embedding_dim},
                     "fallback_used": False,
                     "error": None,
-                }
+                },
             )
             return vectors
         except Exception as exc:
             latency_ms = round((time.monotonic() - start) * 1000.0, 2)
-            self.repo.insert_model_log(
+            await run_in_threadpool(
+                self.repo.insert_model_log,
                 {
                     "model": self.settings.embedding_model,
                     "input_hash": input_hash,
@@ -211,6 +217,6 @@ class LLMService:
                     "output_json": None,
                     "fallback_used": False,
                     "error": f"{type(exc).__name__}: {str(exc)[:200]}",
-                }
+                },
             )
             raise

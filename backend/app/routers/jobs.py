@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.deps import get_current_user
 from app.schemas.models import AuthenticatedUser
@@ -21,7 +22,7 @@ async def get_job(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=100)
-    job = request.app.state.repo.get_job(str(job_id))
+    job = await run_in_threadpool(request.app.state.repo.get_job, str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     if job.get("created_by") != user.id and user.role != "commander":

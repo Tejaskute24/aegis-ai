@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import Settings, get_settings
 from app.db.repo import Repository
 from app.services.llm import LLMService
-from app.services.rag import hash_embed
+from app.services.rag import embedding_label, hash_embed
 
 
 def chunk_text(text: str, chunk_words: int = 350, overlap_words: int = 60) -> list[str]:
@@ -44,6 +44,7 @@ def ingest_pdf(pdf_path: Path, repo: Repository, settings: Settings) -> int:
     import fitz  # PyMuPDF
 
     llm = LLMService(settings, repo)
+    model, kind = embedding_label(settings)
     doc = fitz.open(str(pdf_path))
     inserted = 0
     try:
@@ -60,6 +61,8 @@ def ingest_pdf(pdf_path: Path, repo: Repository, settings: Settings) -> int:
                     page=page_index + 1,
                     text=chunk,
                     embedding=emb,
+                    embedding_model=model,
+                    embedding_kind=kind,
                 )
                 inserted += 1
     finally:

@@ -2,7 +2,7 @@
   {
     "doc_name": "NDMA_Flood_Guidelines.pdf",
     "page": 14,
-    "text": "Flood emergency response protocol: deploy rescue boats immediately to marooned areas when water level exceeds 3 meters and evacuate trapped civilians to elevated shelters."
+    "text": "Flood emergency response protocol: flood evacuation and rescue resources. Deploy rescue boats when flood water level exceeds 3 meters."
   },
   {
     "doc_name": "NDMA_Flood_Guidelines.pdf",
@@ -13,5 +13,20 @@
     "doc_name": "SDMA_Urban_Rescue_SOP.pdf",
     "page": 9,
     "text": "Urban waterlogging power safety protocol: deploy mobile generators for emergency communications and isolate submerged electrical substations."
+  },
+  {
+    "doc_name": "Demo_Fire_Response_SOP.pdf",
+    "page": 1,
+    "text": "Fire emergency response protocol: fire evacuation and rescue resources. Send rescue teams and ambulances."
+  },
+  {
+    "doc_name": "Demo_Structural_Collapse_SOP.pdf",
+    "page": 1,
+    "text": "Structural collapse emergency response protocol: structural collapse evacuation and rescue resources. Send rescue teams."
+  },
+  {
+    "doc_name": "Demo_Chemical_Leak_SOP.pdf",
+    "page": 1,
+    "text": "Chemical leak emergency response protocol: chemical leak evacuation and rescue resources. Send ambulances upwind."
   }
 ]

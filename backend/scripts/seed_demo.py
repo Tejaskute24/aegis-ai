@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import Settings, get_settings
 from app.db.repo import Repository
 from app.services.llm import LLMService
-from app.services.rag import hash_embed
+from app.services.rag import embedding_label, hash_embed
 
 
 async def _embed_entries(
@@ -31,12 +31,15 @@ async def aseed_protocols(repo: Repository, settings: Settings) -> int:
     texts = [str(entry["text"]) for entry in entries]
     llm = LLMService(settings, repo)
     embeddings = await _embed_entries(texts, settings, llm)
+    model, kind = embedding_label(settings)
     for entry, emb in zip(entries, embeddings, strict=True):
         repo.insert_doc_chunk(
             doc_name=entry["doc_name"],
             page=int(entry["page"]),
             text=entry["text"],
             embedding=emb,
+            embedding_model=model,
+            embedding_kind=kind,
         )
     return len(entries)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.deps import require_commander
 from app.schemas.models import AuthenticatedUser
@@ -21,5 +22,7 @@ async def list_audit(
     _user: AuthenticatedUser = Depends(require_commander),
 ) -> dict[str, Any]:
     enforce_rate_limit(request, max_per_minute=30)
-    rows = request.app.state.repo.list_audit_log(limit=limit, offset=offset)
+    rows = await run_in_threadpool(
+        request.app.state.repo.list_audit_log, limit=limit, offset=offset
+    )
     return {"ok": True, "data": rows}

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.agents.planner import apply_plan_guardrails
+from app.db.repo import InsufficientInventoryError
 from app.deps import require_commander
 from app.schemas.models import AuthenticatedUser, PlanOut, PlanPatchIn
 from app.security.limits import enforce_rate_limit
@@ -42,14 +43,11 @@ async def patch_plan(
                 status_code=400,
                 detail=f"Cannot approve a plan with status '{current_status}'.",
             )
-        expected_statuses = ["pending", "edited"]
-        patch = {
-            "status": "approved",
-            "approved": True,
-            "approved_by": user.id,
-            "approved_at": datetime.now(UTC).isoformat(),
-            "note": body.note if body.note is not None else existing.get("note"),
-        }
+        try:
+            approved = await run_in_threadpool(repo.approve_plan, pid, user.id, body.note)
+        except InsufficientInventoryError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return await _publish_update(request, approved)
     elif body.action == "edit":
         if current_status not in {"pending", "edited"}:
             raise HTTPException(
@@ -146,6 +144,10 @@ async def patch_plan(
         user.id,
         f"plan.{body.action}",
     )
+    return await _publish_update(request, updated)
+
+
+async def _publish_update(request: Request, updated: dict[str, Any] | None) -> dict[str, Any]:
     if updated is None:
         raise HTTPException(
             status_code=409,
