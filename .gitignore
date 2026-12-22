@@ -36,3 +36,8 @@ supabase/.temp/
 # Docker / temp
 *.log
 tmp/
+
+# Node / Frontend build artifacts
+node_modules/
+dist/
+*.tsbuildinfo

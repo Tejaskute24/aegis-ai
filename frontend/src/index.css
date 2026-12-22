@@ -1,0 +1,59 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --color-navy-950: #060d18;
+  --color-navy-900: #08111e;
+  --color-navy-850: #0b1526;
+  --color-navy-800: #0f1d32;
+  --color-navy-700: #172a46;
+  --color-aegis-blue: #1c6fe8;
+  --color-aegis-sky: #4da3ff;
+  --color-aegis-gold: #f5b841;
+  --color-aegis-amber: #ffd166;
+  --color-aegis-green: #1ddc97;
+  --color-aegis-red: #ff505d;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background: #08111e;
+    color: #e8eef7;
+  }
+}
+
+.glass-panel {
+  background: rgba(11, 21, 38, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  backdrop-filter: blur(14px);
+}
+
+.glass-card-gold {
+  background: linear-gradient(180deg, rgba(15, 29, 50, 0.92), rgba(8, 17, 30, 0.94));
+  border: 1px solid rgba(245, 184, 65, 0.35);
+  box-shadow: 0 0 28px rgba(245, 184, 65, 0.12);
+}
+
+.leaflet-container {
+  background: #0b1526;
+  font-family: var(--font-sans);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
