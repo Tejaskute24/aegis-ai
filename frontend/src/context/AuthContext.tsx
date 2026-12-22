@@ -22,20 +22,26 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 const TOKEN_STORAGE_KEY = "aegis_access_token";
 const EMAIL_STORAGE_KEY = "aegis_user_email";
+const ROLE_STORAGE_KEY = "aegis_user_role";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [email, setEmail] = useState<string | null>(() => localStorage.getItem(EMAIL_STORAGE_KEY));
-  const [role, setRole] = useState<UserRole>("viewer");
+  const [role, setRole] = useState<UserRole>(() => {
+    const saved = localStorage.getItem(ROLE_STORAGE_KEY);
+    return saved === "commander" ? "commander" : "viewer";
+  });
   const [loading, setLoading] = useState(true);
 
   async function detectRole(activeToken: string) {
-    // Check /audit to infer commander vs viewer role against real backend RBAC
+    // Check /audit in the background to infer commander vs viewer role against backend RBAC
     try {
       await api.listAudit(activeToken, 1, 0);
       setRole("commander");
+      localStorage.setItem(ROLE_STORAGE_KEY, "commander");
     } catch {
       setRole("viewer");
+      localStorage.setItem(ROLE_STORAGE_KEY, "viewer");
     }
   }
 
@@ -50,10 +56,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setEmail(session.user.email ?? null);
           localStorage.setItem(TOKEN_STORAGE_KEY, session.access_token);
           if (session.user.email) localStorage.setItem(EMAIL_STORAGE_KEY, session.user.email);
-          await detectRole(session.access_token);
+          // Do not block initial render on backend cold start
+          void detectRole(session.access_token);
         }
       } else if (token) {
-        await detectRole(token);
+        void detectRole(token);
       }
       if (active) setLoading(false);
     }

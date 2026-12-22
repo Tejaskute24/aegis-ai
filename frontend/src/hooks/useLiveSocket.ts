@@ -23,6 +23,14 @@ export function useLiveSocket(
     let cancelled = false;
     let ws: WebSocket | null = null;
     let retryTimer: number | null = null;
+    let attempt = 0;
+
+    function scheduleRetry() {
+      if (cancelled) return;
+      const delay = Math.min(30000, 4000 * 2 ** attempt);
+      attempt += 1;
+      retryTimer = window.setTimeout(() => void connect(), delay);
+    }
 
     async function connect() {
       if (cancelled || !token) return;
@@ -34,6 +42,7 @@ export function useLiveSocket(
         ws = new WebSocket(`${wsBase}/ws/live?ticket=${encodeURIComponent(ticket)}`);
 
         ws.onopen = () => {
+          attempt = 0;
           if (!cancelled) setConnected(true);
         };
         ws.onmessage = (evt) => {
@@ -49,7 +58,7 @@ export function useLiveSocket(
         ws.onclose = () => {
           if (!cancelled) {
             setConnected(false);
-            retryTimer = window.setTimeout(() => void connect(), 4000);
+            scheduleRetry();
           }
         };
         ws.onerror = () => {
@@ -58,7 +67,7 @@ export function useLiveSocket(
       } catch {
         if (!cancelled) {
           setConnected(false);
-          retryTimer = window.setTimeout(() => void connect(), 5000);
+          scheduleRetry();
         }
       }
     }
