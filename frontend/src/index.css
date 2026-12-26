@@ -42,6 +42,10 @@
   font-family: var(--font-sans);
 }
 
+.aegis-dark-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(86%) contrast(94%);
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

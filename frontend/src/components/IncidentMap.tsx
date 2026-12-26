@@ -28,9 +28,14 @@ export function IncidentMap({ incidents, selectedId, onSelect }: IncidentMapProp
       zoom: 11,
       zoomControl: true,
     });
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
+    const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
+    const tileUrl = cartoKey
+      ? `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?apikey=${encodeURIComponent(cartoKey)}`
+      : "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+    L.tileLayer(tileUrl, {
+      attribution: cartoKey ? "&copy; OpenStreetMap &copy; CARTO" : "&copy; OpenStreetMap contributors",
       maxZoom: 18,
+      className: cartoKey ? "" : "aegis-dark-tiles",
     }).addTo(map);
     markersRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
