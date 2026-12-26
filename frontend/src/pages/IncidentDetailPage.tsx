@@ -306,22 +306,35 @@ export function IncidentDetailPage() {
 
       {tab === "evidence" && (
         <div className="grid gap-4 md:grid-cols-2">
-          {events.map((ev) => (
-            <div key={ev.id} className="glass-panel rounded-2xl p-4">
-              <div className="flex items-center justify-between">
-                <span className="rounded-md bg-[#1c6fe8]/20 px-2 py-0.5 text-xs font-bold uppercase text-[#4da3ff]">
-                  {ev.source}
-                </span>
-                <span className="text-xs text-slate-400">
-                  {Math.round(ev.confidence * 100)}% confidence
-                </span>
+          {events.map((ev) => {
+            const imageUrl =
+              typeof ev.details?.image_url === "string" ? ev.details.image_url : null;
+            return (
+              <div key={ev.id} className="glass-panel rounded-2xl p-4">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-md bg-[#1c6fe8]/20 px-2 py-0.5 text-xs font-bold uppercase text-[#4da3ff]">
+                    {imageUrl ? "image" : ev.source}
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    {Math.round(ev.confidence * 100)}% confidence
+                  </span>
+                </div>
+                {imageUrl && (
+                  <a href={imageUrl} target="_blank" rel="noreferrer" className="mt-3 block">
+                    <img
+                      src={imageUrl}
+                      alt={ev.summary || "Incident evidence"}
+                      className="h-44 w-full rounded-xl border border-slate-700 object-cover"
+                    />
+                  </a>
+                )}
+                <p className="mt-2 text-sm text-slate-200">{ev.summary || "Signal captured."}</p>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  {new Date(ev.created_at).toLocaleString()} · Hazard: {ev.hazard_type}
+                </p>
               </div>
-              <p className="mt-2 text-sm text-slate-200">{ev.summary || "Signal captured."}</p>
-              <p className="mt-2 text-[11px] text-slate-500">
-                {new Date(ev.created_at).toLocaleString()} · Hazard: {ev.hazard_type}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

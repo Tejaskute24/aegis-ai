@@ -135,6 +135,19 @@ export const api = {
     );
   },
 
+  ingestImage: (token: string, file: File, lat: number, lng: number, note = "") => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("lat", String(lat));
+    fd.append("lng", String(lng));
+    if (note.trim()) fd.append("note", note.trim());
+    return request<{ image_url: string; event: Record<string, unknown>; incident?: Incident }>(
+      "/ingest/image",
+      { method: "POST", body: fd },
+      token,
+    );
+  },
+
   getJob: (token: string, jobId: string) =>
     request<JobRecord>(`/jobs/${encodeURIComponent(jobId)}`, {}, token),
 

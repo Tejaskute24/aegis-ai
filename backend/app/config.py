@@ -48,9 +48,14 @@ class Settings(BaseSettings):
 
     max_audio_mb: float = Field(default=15.0, gt=0)
     max_video_mb: float = Field(default=100.0, gt=0)
+    max_image_mb: float = Field(default=10.0, gt=0)
     max_video_duration_seconds: int = Field(default=90, gt=0)
     video_concurrency_limit: int = Field(default=2, gt=0)
     max_request_body_mb: float = Field(default=105.0, gt=0)
+
+    cloudinary_cloud_name: str | None = None
+    cloudinary_api_key: str | None = None
+    cloudinary_api_secret: str | None = None
 
     rag_min_similarity: float = Field(default=0.55, ge=0.0, le=1.0)
     auto_draft_plans: bool = True

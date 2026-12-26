@@ -8,7 +8,8 @@ from pathlib import Path
 
 AUDIO_EXTENSIONS: frozenset[str] = frozenset({".wav", ".mp3"})
 VIDEO_EXTENSIONS: frozenset[str] = frozenset({".mp4"})
-ALLOWED_MEDIA_EXTENSIONS: frozenset[str] = AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
+IMAGE_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+ALLOWED_MEDIA_EXTENSIONS: frozenset[str] = AUDIO_EXTENSIONS | VIDEO_EXTENSIONS | IMAGE_EXTENSIONS
 
 
 class UploadValidationError(ValueError):
@@ -45,6 +46,18 @@ def _is_mp3(header: bytes) -> bool:
 
 def _is_mp4(header: bytes) -> bool:
     return len(header) >= 12 and header[4:8] == b"ftyp"
+
+
+def _is_jpeg(header: bytes) -> bool:
+    return len(header) >= 3 and header[0:3] == b"\xff\xd8\xff"
+
+
+def _is_png(header: bytes) -> bool:
+    return len(header) >= 8 and header[0:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def _is_webp(header: bytes) -> bool:
+    return len(header) >= 12 and header[0:4] == b"RIFF" and header[8:12] == b"WEBP"
 
 
 def _looks_like_executable(header: bytes) -> bool:
@@ -96,6 +109,18 @@ def validate_upload(
         if not _is_mp4(header):
             raise UploadValidationError("File content does not match MP4 signature.")
         content_type = "video/mp4"
+    elif ext in {".jpg", ".jpeg"}:
+        if not _is_jpeg(header):
+            raise UploadValidationError("File content does not match JPEG signature.")
+        content_type = "image/jpeg"
+    elif ext == ".png":
+        if not _is_png(header):
+            raise UploadValidationError("File content does not match PNG signature.")
+        content_type = "image/png"
+    elif ext == ".webp":
+        if not _is_webp(header):
+            raise UploadValidationError("File content does not match WebP signature.")
+        content_type = "image/webp"
     else:
         raise UploadValidationError(f"No signature validator for extension '{ext}'.")
 

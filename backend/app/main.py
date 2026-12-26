@@ -118,6 +118,7 @@ def create_app(
         path_limits={
             "/ingest/video": int(cfg.max_video_mb * 1024 * 1024) + overhead,
             "/ingest/audio": int(cfg.max_audio_mb * 1024 * 1024) + overhead,
+            "/ingest/image": int(cfg.max_image_mb * 1024 * 1024) + overhead,
         },
     )
     # Added LAST so CORSMiddleware is outermost and 413 responses carry CORS headers (Fix 8)
