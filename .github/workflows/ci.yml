@@ -43,7 +43,7 @@ jobs:
           MAX_VIDEO_MB: "100"
           RAG_MIN_SIMILARITY: "0.55"
           DEMO_MODE: "true"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: backend/coverage.xml
